@@ -1,5 +1,6 @@
 // 3D の決着のあと：勝者の登場 → 見上げる決め → 「勝利」の文字。負けたときは、雨の中に武器が落ちる
 import * as T from 'three'
+import { Guren3D, odachi } from './guren3d'
 import { KINDS, type KindName } from './kinds'
 import { Warrior3D, toon, weapon3d } from './model3d'
 import { BAR, SHOW } from './show'
@@ -20,7 +21,7 @@ const TURN: Record<KindName, number> = { guren: 0.95, gougan: 0.75, shigure: 0.8
 export class Triumph {
   readonly scene = new T.Scene()
   readonly camera = new T.PerspectiveCamera(34, 1, 4, 6000)
-  private hero?: Warrior3D
+  private hero?: Warrior3D | Guren3D
   private bits: T.InstancedMesh
   private props = new T.Group()
   private words: T.Mesh<T.PlaneGeometry, T.MeshBasicMaterial>[] = []
@@ -62,7 +63,10 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
     this.scene.add(this.back, floor, this.bits, this.props, this.rim, this.rim.target, this.key, new T.HemisphereLight('#b9b4ff', '#201830', 0.75), this.lamp)
   }
 
-  open(kind: KindName, skin: Skin, lost: boolean) {
+  /** env があれば、紅蓮は新しい姿で出る。env は金属に映す景色 */
+  open(kind: KindName, skin: Skin, lost: boolean, env?: T.Texture) {
+    this.scene.environment = env ?? null
+    const fresh = !!env && kind === 'guren'
     this.hero?.root.removeFromParent()
     this.hero?.dispose()
     this.hero = undefined
@@ -87,12 +91,12 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
     this.lamp.color.set(skin.glow)
     if (lost) {
       this.fallen = new T.Group()
-      const w = weapon3d(kind, skin).group
+      const w = fresh ? odachi(skin) : weapon3d(kind, skin).group
       this.fallen.add(w)
       this.scene.add(this.fallen)
       return
     }
-    this.hero = new Warrior3D(kind, skin)
+    this.hero = fresh ? new Guren3D(skin) : new Warrior3D(kind, skin)
     this.scene.add(this.hero.root)
     this.hero.root.scale.setScalar(KINDS[kind].body.height / 88)
     this.hero.set({ time: 0, weapon: HOLD[kind] })

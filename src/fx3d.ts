@@ -71,6 +71,10 @@ export class Effects {
   private geo = { ring: new T.RingGeometry(0.84, 1, 56), shock: new T.RingGeometry(0.955, 1, 72), slash: crescent(2.9), pillar: new T.CylinderGeometry(1, 1, 1, 28, 1, true), flame: new T.ConeGeometry(0.42, 2, 7), rock: new T.DodecahedronGeometry(1, 0), drop: new T.SphereGeometry(1, 10, 8), spout: new T.CylinderGeometry(0.25, 1, 1, 18, 1, true).translate(0, 0.5, 0), blade: crescent(1.5), face: face(), trail: new T.CylinderGeometry(0.55, 1, 1, 10, 1, true) }
   private lamp = new T.PointLight('#fff', 0, 1100, 0.5)
   private c = new T.Color()
+  /** 1 より大きいと、光がにじむ */
+  heat = 1
+  /** 決めておくと、火花を角ばった粒でなく、柔らかい光で出す */
+  soft?: (x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, life: number, color: string, weight: number) => void
   private mat = new T.Matrix4()
 
   constructor() {
@@ -84,6 +88,7 @@ export class Effects {
   }
 
   spark(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, life: number, color: string, weight = 0.25) {
+    if (this.soft) return this.soft(x, y, z, vx, vy, vz, size, life, color, weight)
     const i = this.next
     this.next = (this.next + 1) % MAX
     this.p.set([x, y, z, vx, vy, vz, life, size * 0.72], i * 8)
@@ -120,7 +125,7 @@ export class Effects {
       o.add(mesh)
       s = { o, m, life: 0, max: 1, size: 1, kind, spin: 0 }
     }
-    s.m.color.set(color)
+    s.m.color.set(color).multiplyScalar(this.heat)
     Object.assign(s, { life, max: life, size, spin: 0, v: undefined, fall: 0 })
     s.o.rotation.set(0, 0, 0)
     s.o.children[0].rotation.set(0, 0, 0)

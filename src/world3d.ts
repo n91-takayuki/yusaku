@@ -1,8 +1,12 @@
 // 3D の舞台と、背中越しのカメラ。ルールは sim3.ts、武者は model3d.ts、光は fx3d.ts
 import * as T from 'three'
+import { Blaze } from './blaze3d'
 import { Effects } from './fx3d'
+import { Guren3D } from './guren3d'
 import { KINDS, move, type KindName } from './kinds'
+import { Finish, clock } from './look3d'
 import { fanShape, solid, toon, block, Warrior3D, weapon3d } from './model3d'
+import { City } from './neon3d'
 import { SCENERY } from './scenery'
 import { ARENA, edgeOf, ripe, type Fighter3, type Shot3, type World3 } from './sim3'
 import type { GameEvent } from './sim'
@@ -36,6 +40,15 @@ export class World3D {
   private set = new T.Group() // 舞台
   private weather?: T.Points
   readonly fx = new Effects()
+  /** 雨の夜の街。「夕焼け城」だけに使う */
+  private neon = false
+  private city?: City
+  private finish?: Finish
+  private blaze?: Blaze
+  /** 重いときに、見た目を落とした段。1=雨なし 2=映り込みなし 3=にじみなし */
+  private eased = 0
+  /** 景色をゆがませる衝撃波 */
+  private waves: { x: number; y: number; z: number; t: number; max: number; size: number; power: number }[] = []
   /** カメラの向き。スティックの「奥」がこの向きになる */
   yaw = 0
   /** 画面から出そうなときに、よけいに引く距離 */
@@ -55,9 +68,9 @@ export class World3D {
   private been = [new T.Vector3(), new T.Vector3()] // 前のコマの位置。飛んだ跡に使う
   private seen = ['', ''] // 同じ技の光を、2度出さないため
   private stage?: StageName
-  private people: (Warrior3D | undefined)[] = []
+  private people: (Warrior3D | Guren3D | undefined)[] = []
   private skins: Skin[] = []
-  private shadows: Warrior3D[] = [] // 残像
+  private shadows: (Warrior3D | Guren3D)[] = [] // 残像
   private shots = new Map<Shot3, { o: T.Object3D; tick: (s: Shot3, frame: number) => void }>()
   private dragons: { o: T.Group; bones: T.InstancedMesh[]; head: T.Group }[] = []
   private w = 1
@@ -87,6 +100,7 @@ export class World3D {
     this.h = this.canvas.clientHeight || 1
     this.gl.setPixelRatio(this.sharp)
     this.gl.setSize(this.w, this.h, false)
+    this.finish?.size(Math.round(this.w * this.sharp), Math.round(this.h * this.sharp))
   }
 
   private drop(o: T.Object3D) {
@@ -94,11 +108,55 @@ export class World3D {
     o.traverse((c) => (c as T.Mesh).geometry?.dispose())
   }
 
+  private paint(scene: T.Scene, camera: T.Camera) {
+    if (this.neon) this.finish!.render(this.gl, scene, camera)
+    else this.gl.render(scene, camera)
+  }
+
+  /** 雨の夜の街に切りかえる */
+  private night(w: World3) {
+    this.finish ??= new Finish()
+    if (!this.blaze) this.scene.add((this.blaze = new Blaze()).root)
+    const first = !this.city
+    const city = (this.city ??= new City(w.tops))
+    this.set.add(city.root)
+    this.tops = city.tops
+    this.scene.background = new T.Color('#05040d')
+    this.scene.fog = city.haze
+    this.scene.environmentIntensity = 1.15
+    // 月あかりは、低いうしろから
+    this.sun.color.set('#aebcff')
+    this.sun.position.set(-420, 900, 620)
+    this.fill.color.set('#7f8cff')
+    this.fill.groundColor.set('#8a2c74')
+    this.resize()
+    if (first) city.capture(this.gl, this.scene, [this.fx.root, this.blaze.root])
+    this.scene.environment = city.env ?? null
+  }
+
   private build(stage: StageName, w: World3) {
     this.stage = stage
-    for (const c of [...this.set.children]) this.drop(c)
+    for (const c of [...this.set.children]) {
+      if (c === this.city?.root) c.removeFromParent()
+      else this.drop(c)
+    }
     this.weather = undefined
     this.tops = []
+    if (this.neon !== (stage === 'dusk')) {
+      // 紅蓮は舞台によって姿が変わるので、作り直す
+      for (const p of [...this.people, ...this.shadows]) {
+        p?.root.removeFromParent()
+        p?.dispose()
+      }
+      this.people = []
+      this.shadows = []
+    }
+    this.neon = stage === 'dusk'
+    this.fx.heat = this.neon ? 1.7 : 1
+    this.fx.soft = this.neon ? (x, y, z, vx, vy, vz, size, life, color, weight) => this.blaze!.puff('spark', x, y, z, vx, vy, vz, Math.min(11, size * 0.7 + 1.5), life, color, weight) : undefined
+    if (this.blaze) this.blaze.root.visible = this.neon
+    if (this.neon) return this.night(w)
+    this.scene.environment = null
     const t = SCENERY[stage]
     const s = this.set
     this.sun.color.set(t.light)
@@ -302,9 +360,10 @@ export class World3D {
       p?.root.removeFromParent()
       p?.dispose()
     }
-    const p = new Warrior3D(kind, skin)
     const g = skin.glow
-    const shade = new Warrior3D(kind, { main: g, dark: g, light: g, cloth: g, gold: g, glow: g })
+    const make = (s: Skin) => (this.neon && kind === 'guren' ? new Guren3D(s) : new Warrior3D(kind, s))
+    const p = make(skin)
+    const shade = make({ main: g, dark: g, light: g, cloth: g, gold: g, glow: g })
     shade.ghost(0.3)
     shade.root.visible = false
     this.scene.add(p.root, shade.root)
@@ -613,6 +672,21 @@ export class World3D {
       d.bones[2].setMatrixAt(k, mat.makeScale(r * 0.7, k % 2 ? r * 0.001 : r, r * 0.7).setPosition(v.x, v.y + r * 1.25, v.z))
     }
     for (const b of d.bones) b.instanceMatrix.needsUpdate = true
+    const soft = this.neon ? this.blaze : undefined
+    for (const b of d.bones) b.visible = !soft
+    if (soft) {
+      // 竜の体は、玉を並べず、渦を巻く炎で描く
+      d.o.updateMatrixWorld()
+      const v2 = new T.Vector3()
+      for (let k = 0; k < 15; k++) {
+        const u = lead - Math.random() ** 1.2 * 0.8
+        if (u < 0) continue
+        const r = (76 - (lead - u) * 62) * Math.min(1, (1.25 - p) * 5)
+        at(u, v2).applyMatrix4(d.o.matrixWorld)
+        soft.puff('fire', v2.x + (Math.random() - 0.5) * r, v2.y + (Math.random() - 0.5) * r, v2.z + (Math.random() - 0.5) * r, (Math.random() - 0.5) * 3, 1, (Math.random() - 0.5) * 3, r * (0.75 + Math.random() * 0.4), 13 + Math.random() * 8, '#fff', -0.04, 0.004)
+        if (k < 2) soft.puff('spark', v2.x, v2.y, v2.z, (Math.random() - 0.5) * 18, Math.random() * 12, (Math.random() - 0.5) * 18, 6, 30, '#ffb45a', 0.3)
+      }
+    }
     const before = new T.Vector3()
     at(Math.max(0.001, lead), v)
     at(Math.max(0, lead - 0.03), before)
@@ -726,6 +800,8 @@ export class World3D {
     this.eye.set(me.x - Math.sin(this.yaw) * 1100, 760, me.z - Math.cos(this.yaw) * 1100)
     this.look.set(0, 60, 0)
     this.fx.clear()
+    this.blaze?.clear()
+    this.waves = []
     this.punch = this.fatal = 0
   }
 
@@ -737,6 +813,83 @@ export class World3D {
     return { x: ((v.x + 1) / 2) * this.w, y: ((1 - v.y) / 2) * this.h, front: v.z < 1, scale: 420 / Math.max(120, far) }
   }
 
+  private wave(x: number, y: number, z: number, size: number, power: number, max = 26) {
+    this.waves.push({ x, y, z, t: 0, max, size, power })
+    if (this.waves.length > 3) this.waves.shift()
+  }
+
+  /** 街での柔らかい炎・煙・水しぶき。形のある光（輪や柱）に重ねる */
+  private soften(e: GameEvent, w: World3) {
+    const b = this.blaze
+    if (!this.neon || !b || !('x' in e)) return
+    const [x, y, z] = [e.x, -e.y, e.z ?? 0]
+    const floor = Math.abs(x) < ARENA && Math.abs(z) < ARENA
+    const fire = 'who' in e && w.fighters[1 - e.who].kind === 'guren'
+    // ぬれた床から、水がはねる
+    const splash = (n: number, speed: number, size: number) => {
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * 6.28
+        const v = speed * (0.4 + Math.random() * 0.7)
+        b.puff('dust', x + Math.cos(a) * 20, Math.max(5, y), z + Math.sin(a) * 20, Math.cos(a) * v, v * 0.35 + Math.random() * 2, Math.sin(a) * v, size * (0.6 + Math.random() * 0.6), 18 + Math.random() * 16, '#7f93c8', 0.1, 0.018)
+        if (i % 2) b.puff('spark', x, Math.max(6, y), z, Math.cos(a) * v * 1.3, 3 + v * 0.7, Math.sin(a) * v * 1.3, 2.6, 26, '#8fb8ff', 0.5)
+      }
+    }
+    if (e.type === 'hit') {
+      const tier = e.tier ?? 1
+      if (fire) {
+        b.sparks(x, y, z, [10, 34, 80][tier], [9, 17, 32][tier], ['#ffb45a', '#ff7a2a', '#ffe0a0'], [4, 5, 7][tier])
+        b.boom(x, y, z, [3, 9, 22][tier], [36, 74, 140][tier], [3, 6, 12][tier], 0.3)
+        if (tier && floor && y < 190) b.scorch(x, z, [0, 130, 260][tier], tier === 2)
+      }
+      if (tier && floor && y < 150) splash([0, 8, 22][tier], [0, 6, 13][tier], [0, 26, 44][tier])
+      if (tier === 2) this.wave(x, y, z, e.fatal ? 900 : 460, e.fatal ? 0.1 : 0.05, e.fatal ? 38 : 26)
+    } else if (e.type === 'finish' && fire) {
+      b.boom(x, Math.max(40, y), z, 90, 210, 26, 0.45)
+      b.sparks(x, y, z, 150, 46, ['#ffb45a', '#ffe0a0', '#ff7a2a'], 8)
+      if (floor) b.scorch(x, z, 430, true, 420)
+      this.wave(x, y, z, 1300, 0.1, 40)
+    } else if (e.type === 'ko') {
+      const s = Math.max(1, Math.hypot(x, z) / 1300)
+      if (fire) b.boom(x / s, Math.max(-60, Math.min(700, y)), z / s, 90, 380, 32, 0.5)
+      this.wave(x / s, Math.max(-60, Math.min(700, y)), z / s, 1900, 0.11, 44)
+    } else if (e.type === 'slam') splash(34, 17, 54)
+    else if ((e.type === 'land' || e.type === 'jump') && floor && y < 12) splash(7, 4.4, 17)
+  }
+
+  /** 紅蓮の蒸気、傷んだ所の火花、街の排気、衝撃波のゆがみを進める */
+  private breathe(w: World3, bodies: (Body | null)[], frame: number) {
+    const [b, end, city] = [this.blaze!, this.finish!, this.city!]
+    const v = new T.Vector3()
+    w.fighters.forEach((f, i) => {
+      const p = this.people[i]
+      if (!(p instanceof Guren3D) || !bodies[i] || bodies[i]!.hide) return
+      p.root.updateMatrixWorld()
+      const push = f.state === 'charge' || f.state === 'attack' || f.gauge >= 100
+      p.spouts.forEach((o, k) => {
+        if ((frame + k * 2) % (push ? 2 : 5)) return
+        o.getWorldPosition(v)
+        b.puff('dust', v.x, v.y, v.z, f.vx * 0.3 + (Math.random() - 0.5), 2.4 + Math.random() * 1.6 + (push ? 1.6 : 0), f.vz * 0.3 + (Math.random() - 0.5), k ? 8 : 10, 34 + Math.random() * 18, '#a79fbe', -0.02, 0.03)
+      })
+      if (f.damage > 60 && Math.random() < (f.damage - 45) / 900) b.sparks(f.x, 60 - f.y, f.z, 5, 7, ['#ffd08a', '#ff8a3a'], 3)
+    })
+    city.vents.forEach((o, k) => {
+      if ((frame + k * 3) % 8) return
+      b.puff('dust', o.x + (Math.random() - 0.5) * 30, o.y, o.z + (Math.random() - 0.5) * 30, (Math.random() - 0.5) * 1.4, 3.4 + Math.random() * 1.6, (Math.random() - 0.5) * 1.4, 34 + Math.random() * 18, 70 + Math.random() * 30, k % 2 ? '#4a4670' : '#5a3a62', -0.03, 0.013)
+    })
+    this.waves = this.waves.filter((s) => s.t++ < s.max)
+    for (let i = 0; i < 3; i++) {
+      const s = this.waves[i]
+      if (!s || this.calm.matches) {
+        end.wave(i, 0, 0, 0, 0)
+        continue
+      }
+      const at = this.spot(s.x, -s.y, s.z)
+      const k = s.t / s.max
+      end.wave(i, at.x / this.w, 1 - at.y / this.h, (((1 - (1 - k) ** 2) * s.size * at.scale) / this.h) * 1.6, at.front ? s.power * (1 - k) : 0)
+    }
+    b.tick()
+  }
+
   /** ルール側で起きたことを、立体の光にする */
   react(events: GameEvent[], w: World3) {
     const kinds = w.fighters.map((f) => f.kind) as [KindName, KindName]
@@ -746,6 +899,7 @@ export class World3D {
         if (e.type === 'ult') this.shake = 40
         continue
       }
+      this.soften(e, w)
       const [x, y, z] = [e.x, -e.y, e.z ?? 0]
       const by = skinOf(kinds, 'who' in e ? 1 - e.who : 0)
       const own = skinOf(kinds, 'who' in e ? e.who : 0)
@@ -755,7 +909,7 @@ export class World3D {
         const tier = e.tier ?? 1
         const foe = w.fighters[e.who]
         const size = Math.hypot(foe.vx, foe.vz) || 1
-        fx.impact(kinds[1 - e.who], tier, x, y, z, foe.vx / size, foe.vz / size, this.camera)
+        if (!this.neon || kinds[1 - e.who] !== 'guren') fx.impact(kinds[1 - e.who], tier, x, y, z, foe.vx / size, foe.vz / size, this.camera)
         fx.burst(x, y, z, [4, 12, 26][tier], [6, 15, 30][tier], colors, [3, 4, 5][tier])
         fx.flash(x, y + 60, z, by.glow, [2, 7, 18][tier])
         this.shake = Math.max(this.shake, [1, 12, 40][tier])
@@ -812,16 +966,75 @@ export class World3D {
     }
   }
 
+  /** 紅蓮の全部の技。渦を巻く炎で、斬った跡が燃え残る */
+  private gurenFire(f: Fighter3, b: Blaze, first: boolean, live: boolean, turn: number, tilt: number, reach: number) {
+    const [x, y, z] = [f.x, -f.y + 54, f.z]
+    const [sx, sz] = [Math.sin(f.yaw), Math.cos(f.yaw)]
+    const low = f.ground ? -f.y : -9999
+    if (first && f.move !== 'steam' && f.move !== 'ult') {
+      const big = f.move === 'jab' || f.move === 'air' ? 1.05 : 1.3
+      b.slash(x, y, z, turn, tilt, reach * big, f.move === 'jab' ? 14 : 19)
+      this.fx.flash(x + sx * 80, y + 40, z + sz * 80, '#ff8436', 5 + f.power * 2)
+    }
+    if (first && low > -100 && ['side', 'down', 'rush', 'riposte'].includes(f.move)) b.scorch(x + sx * reach * 0.7, z + sz * reach * 0.7, reach * 0.75, false, 210, low)
+    if (f.move === 'rush' && live) {
+      // 突進：足もとに、燃える道を残す
+      for (let i = 0; i < 4; i++) b.puff('fire', x - sx * i * 12, low > -100 ? low + 14 : y - 30, z - sz * i * 12, (Math.random() - 0.5) * 2, 1.4 + Math.random() * 2, (Math.random() - 0.5) * 2, 26 + Math.random() * 18, 26 + Math.random() * 18, '#fff', -0.05, 0.002)
+    }
+    if (f.move === 'steam' && live && f.t % 2 === 0) {
+      // 湯気の構え：白い湯気が、体のまわりを渦巻く
+      for (let i = 0; i < 3; i++) {
+        const a = f.t * 0.35 + i * 2.1
+        b.puff('dust', x + Math.cos(a) * 52, y - 40 + i * 22, z + Math.sin(a) * 52, -Math.sin(a) * 4, 2.2, Math.cos(a) * 4, 26, 30, '#fff1e2', -0.03, 0.02)
+      }
+    }
+    if (f.move === 'rise' && live) for (let i = 0; i < 4; i++) {
+      // のぼり技：らせんの炎
+      const a = f.t * 0.7 + i * 1.57
+      b.puff('fire', x + Math.cos(a) * 58, y - 30, z + Math.sin(a) * 58, -Math.sin(a) * 5, 1, Math.cos(a) * 5, 30, 22, '#fff', -0.05, 0.004)
+    }
+    if (first && f.move === 'burst') {
+      // 火柱：三重の渦と、大きな焦げ跡
+      const floor = Math.max(0, low)
+      b.scorch(x, z, 330, true, 320, floor)
+      this.wave(x, floor + 30, z, 620, 0.06, 32)
+      for (let i = 0; i < 90; i++) {
+        const a = i * 0.42
+        const d = 40 + (i % 3) * 46
+        b.puff('fire', x + Math.cos(a) * d, floor + i * 1.5, z + Math.sin(a) * d, -Math.sin(a) * 9, 7 + Math.random() * 15, Math.cos(a) * 9, 46 + Math.random() * 40, 24 + Math.random() * 22, '#fff', -0.08, 0.012)
+      }
+      b.sparks(x, floor + 40, z, 80, 24, ['#ffb45a', '#ffe0a0'], 6)
+      this.punch = Math.max(this.punch, 0.5)
+      this.fx.flash(x, floor + 160, z, '#ff7a2a', 16)
+    }
+    if (f.move === 'ult' && live) {
+      this.fx.flash(x + sx * 260, 220, z + sz * 260, '#ff7a2a', 16)
+      if (f.t % 9 === 0 && low > -100) b.scorch(x + sx * (160 + f.t * 9), z + sz * (160 + f.t * 9), 220, true, 330, 0)
+      for (let i = 0; i < 4; i++) {
+        const a = Math.random() * 6.28
+        b.puff('fire', x + Math.cos(a) * 70, Math.max(6, low), z + Math.sin(a) * 70, -Math.sin(a) * 4, 5 + Math.random() * 7, Math.cos(a) * 4, 44, 30, '#fff', -0.06, 0.008)
+      }
+    }
+  }
+
   /** 技を振った瞬間の光。キャラごとに、形も色もまったく変える */
   private strike(f: Fighter3, i: number, skin: Skin, frame: number) {
     const m = move(f.kind, f.move)
     const { fx } = this
-    if (f.state === 'charge' && f.t % 3 === 0) {
+    if (f.kind === 'guren' && this.neon && this.blaze) {
+      const b = this.blaze
+      if (f.state === 'charge') {
+        const a = frame * 0.55
+        const d = Math.max(34, 120 - f.t * 1.6)
+        for (const s of [0, Math.PI]) b.puff('fire', f.x + Math.cos(a + s) * d, -f.y + 16 + ((f.t * 3) % 90), f.z + Math.sin(a + s) * d, -Math.cos(a + s) * 3, 1.5, -Math.sin(a + s) * 3, 16 + Math.min(20, f.t / 2), 18, '#fff', -0.04)
+      }
+      if (f.blaze > 0 && frame % 3 === 0) b.puff('fire', f.x + (Math.random() - 0.5) * 50, -f.y + 30 + Math.random() * 70, f.z + (Math.random() - 0.5) * 50, 0, 2.4, 0, 24, 22, '#fff', -0.05)
+    } else if (f.state === 'charge' && f.t % 3 === 0) {
       const a = Math.random() * Math.PI * 2
       fx.spark(f.x + Math.sin(a) * 110, -f.y + 20 + Math.random() * 90, f.z + Math.cos(a) * 110, -Math.sin(a) * 7, 0, -Math.cos(a) * 7, 6 + f.t / 9, 15, skin.glow, 0)
       if (f.t % 15 === 0) fx.ring(f.x, 4 - f.y, f.z, 80 + f.t * 2, skin.glow, 18)
     }
-    if (f.blaze > 0 && frame % 2 === 0) fx.spark(f.x + (Math.random() - 0.5) * 60, -f.y + Math.random() * 80, f.z + (Math.random() - 0.5) * 60, 0, 5, 0, 11, 22, frame % 4 ? '#ff5a1f' : '#ffc23d', -0.05)
+    if (f.blaze > 0 && frame % 2 === 0 && !this.neon) fx.spark(f.x + (Math.random() - 0.5) * 60, -f.y + Math.random() * 80, f.z + (Math.random() - 0.5) * 60, 0, 5, 0, 11, 22, frame % 4 ? '#ff5a1f' : '#ffc23d', -0.05)
     if (f.gauge >= 100 && frame % 4 === 0) fx.spark(f.x + (Math.random() - 0.5) * 80, -f.y, f.z + (Math.random() - 0.5) * 80, 0, 6, 0, 7, 24, skin.glow, 0)
     if (f.state !== 'attack') {
       this.seen[i] = ''
@@ -838,7 +1051,8 @@ export class World3D {
     const tilt = f.move === 'up' || f.move === 'airUp' || f.move === 'rise' ? Math.PI / 2 : f.move === 'down' || f.move === 'burst' ? 0 : f.move === 'airDown' ? -1.2 : beat % 2 ? 0.6 : -0.55
     const reach = Math.max(110, (m.box[0] + m.box[2]) * (f.move === 'ult' ? 0.4 : 1.25)) * (1 + (f.power - 1) * 0.9)
 
-    if (f.kind === 'guren') {
+    if (f.kind === 'guren' && this.neon && this.blaze) this.gurenFire(f, this.blaze, first, live, turn, tilt, reach)
+    else if (f.kind === 'guren') {
       // 炎：太い三日月を何枚も重ね、火の粉を残す
       if (first && f.move !== 'steam') {
         fx.slash(f.x, y, f.z, turn, tilt, reach * 1.2, '#ff3d12', 17)
@@ -898,15 +1112,20 @@ export class World3D {
   /** 勝利（lost なら敗北）の画面。t は決着からの時間 */
   celebrate(kind: KindName, skin: Skin, lost: boolean, t: number) {
     const show = (this.triumph ??= new Triumph())
-    const key = `${kind}${skin.main}${lost}`
+    const key = `${kind}${skin.main}${lost}${this.neon}`
     if (this.party !== key) {
-      show.open(kind, skin, lost)
+      show.open(kind, skin, lost, this.neon ? this.city?.env : undefined)
       this.party = key
     }
     show.camera.aspect = this.w / this.h
     show.update(t, this.w > this.h, this.calm.matches, this.h)
     show.camera.updateProjectionMatrix()
-    this.gl.render(show.scene, show.camera)
+    if (this.neon) {
+      clock.value = t / 60
+      for (let i = 0; i < 3; i++) this.finish!.wave(i, 0, 0, 0, 0)
+      this.finish!.tint(new T.Color('#fff'), 0)
+    }
+    this.paint(show.scene, show.camera)
   }
   /** 今の画面を、2D の絵として使う */
   get picture() {
@@ -920,6 +1139,14 @@ export class World3D {
     const gap = now - this.last
     this.last = now
     if (gap < 400) this.slow = Math.max(0, this.slow + (gap > 22 ? 1 : -2))
+    if (this.slow > 50 && this.neon && this.eased < 3) {
+      // 街では先に、雨 → 映り込み → にじみの順に減らす
+      this.eased++
+      this.slow = 0
+      this.finish!.bloom = this.eased < 3
+      this.blaze!.amount = [1, 0.85, 0.7, 0.55][this.eased]
+    }
+    this.city?.ease(this.eased < 1, this.eased < 2)
     if (this.slow > 50 && this.sharp > 0.8) {
       // コマ落ちが続いたら、解像度を1段ずつ下げて動きを優先する
       this.sharp = Math.max(0.8, this.sharp - 0.3)
@@ -929,8 +1156,9 @@ export class World3D {
     const close = scene && scene.kind !== 'title' ? scene : undefined
     const kinds = w.fighters.map((f) => f.kind) as [KindName, KindName]
     this.dark += (Math.max(dark, close?.kind === 'cutin' ? 1 : 0) - this.dark) * 0.2
-    this.sun.intensity = 2.6 - this.dark * 1.5
-    this.fill.intensity = 1.5 - this.dark * 0.9
+    this.sun.intensity = this.neon ? 2.3 - this.dark : 2.6 - this.dark * 1.5
+    this.fill.intensity = this.neon ? 1.15 - this.dark * 0.5 : 1.5 - this.dark * 0.9
+    if (this.neon) this.finish!.tint(new T.Color('#55507a'), this.dark * 0.55)
     const sky = this.set.getObjectByName('sky') as T.Mesh<T.BufferGeometry, T.MeshBasicMaterial> | undefined
     sky?.material.color.setScalar(1 - this.dark * 0.8)
 
@@ -953,6 +1181,7 @@ export class World3D {
       p.set(body.pose)
       const alarm = !close && !still && ripe(f) ? (0.22 + edgeOf(f) * 0.3) * (0.6 + 0.4 * Math.sin(frame / (edgeOf(f) > 0.55 ? 2.6 : 5))) : 0
       p.shine(body.flash, undefined, alarm)
+      if (p instanceof Guren3D) p.hurt(f.damage)
       const now3 = new T.Vector3(f.x, -f.y + 48, f.z)
       const pace = Math.hypot(f.vx, f.vy, f.vz)
       if (!close && !still && !w.freeze && f.state === 'hurt' && pace > 22) this.fx.trail(this.been[i], now3, Math.min(46, 12 + pace * 0.6), skinOf(kinds, 1 - i).glow)
@@ -1007,6 +1236,11 @@ export class World3D {
       p.needsUpdate = true
     }
     if (!still) this.fx.tick()
+    if (this.neon) {
+      if (!still && !close) this.breathe(w, bodies, frame)
+      this.city!.tick(frame / 60, this.eye)
+      this.blaze!.root.visible = !close
+    }
     this.fx.root.visible = !close
     this.shake = this.shake < 0.5 ? 0 : this.shake * (this.calm.matches ? 0.3 : 0.88)
 
@@ -1027,7 +1261,7 @@ export class World3D {
       this.eye.copy(keep[0])
       this.look.copy(keep[1])
     } else this.chase(w, still)
-    this.gl.render(this.scene, this.camera)
+    this.paint(this.scene, this.camera)
   }
 
   private calm = matchMedia('(prefers-reduced-motion: reduce)')
