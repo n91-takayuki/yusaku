@@ -440,8 +440,7 @@ body:not(.solid) [data-mode='easy'] #stick,
 }
 
 #pause,
-#help,
-#result {
+#help {
   background: rgb(43 26 51 / 0.45);
 }
 
@@ -506,8 +505,107 @@ body:not(.solid) [data-mode='easy'] #stick,
   font: 800 38px/1.25 var(--mincho);
 }
 
+/* 結果：カードにせず、下の端に細くまとめる。勝者と「勝利」の文字を隠さない */
+#result {
+  inset: auto 0 0;
+  height: auto;
+  align-items: flex-end;
+  padding: 0;
+  pointer-events: none;
+}
+
+.strip {
+  display: flex;
+  align-items: center;
+  gap: clamp(10px, 2vw, 28px);
+  width: 100%;
+  padding: 8px max(18px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+  background: rgb(12 7 20 / 0.82);
+  color: #fff;
+  pointer-events: auto;
+}
+
+.strip h2 {
+  font: 800 26px/1.2 var(--mincho);
+  color: var(--yellow);
+  white-space: nowrap;
+}
+
+.lost .strip h2 {
+  color: #c9d8ea;
+}
+
+.strip dl {
+  display: flex;
+  flex: 1;
+  gap: clamp(12px, 2.4vw, 34px);
+  margin: 0;
+}
+
+.strip dl div {
+  animation: tally 0.32s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+}
+
+.strip dl div:nth-child(1) { animation-delay: 0.35s; }
+.strip dl div:nth-child(2) { animation-delay: 0.95s; }
+.strip dl div:nth-child(3) { animation-delay: 1.55s; }
+
+@keyframes tally {
+  from {
+    opacity: 0;
+    transform: translateY(26px) scale(1.5);
+  }
+}
+
+.strip dt {
+  font-size: 12px;
+  font-weight: 700;
+  color: #bdb3cf;
+  white-space: nowrap;
+}
+
+.strip dd {
+  margin: 0;
+  font: 800 22px/1.15 var(--mincho);
+  white-space: nowrap;
+}
+
 #resultText {
-  text-align: center;
+  font-size: 12px;
+  color: #bdb3cf;
+}
+
+.strip .plain {
+  color: var(--ink);
+}
+
+.strip button {
+  min-height: 46px;
+  padding: 0 20px;
+  font-size: 16px;
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  .strip {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  .strip dl {
+    flex: 1 1 60%;
+    justify-content: space-between;
+  }
+
+  #resultText {
+    flex: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .strip dl div {
+    animation: none;
+  }
 }
 
 button {

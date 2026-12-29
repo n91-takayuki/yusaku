@@ -143,15 +143,16 @@
     </section>
 
     <section id="result" class="screen">
-      <div class="panel">
+      <div class="strip">
         <h2 id="resultTitle"></h2>
+        <dl>
+          <div><dt>最大連撃</dt><dd id="bestChain"></dd></div>
+          <div><dt>与えたダメージ</dt><dd id="dealt"></dd></div>
+          <div><dt>決まり手</dt><dd id="decider"></dd></div>
+        </dl>
         <p id="resultText"></p>
-        <div class="score">
-          <div><canvas class="face" width="200" height="200" aria-hidden="true"></canvas><p class="who">きみ</p><p id="scoreYou"></p></div>
-          <div><canvas class="face" width="200" height="200" aria-hidden="true"></canvas><p class="who">CPU</p><p id="scoreCpu"></p></div>
-        </div>
+        <button class="home plain" type="button">はじめへ</button>
         <button class="start big" type="button">もう一回</button>
-        <button class="home plain" type="button">はじめの画面へ</button>
       </div>
     </section>
     <script type="module" src="/src/main.ts"></script>

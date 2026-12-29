@@ -5,6 +5,7 @@ import { KINDS, move, type KindName } from './kinds'
 import { SCENERY } from './scenery'
 import type { StageName } from './stages'
 import { poseOf } from './poses'
+import { SHOW } from './show'
 import { edgeOf, ripe, type World3 } from './sim3'
 import type { Body, World3D } from './world3d'
 
@@ -62,6 +63,31 @@ function shape(c: Ctx, fill: string, path: () => void, width = 5) {
 }
 const oval = (c: Ctx, x: number, y: number, rx: number, ry: number, turn = 0) => c.ellipse(x, y, rx, ry, turn, 0, TAU)
 
+/** 砕けた画面のかけら。中心ほど細かい */
+interface Shard { x: number; y: number; at: [number, number][]; far: number; spin: number; flip: number; tone: number }
+function shatter(w: number, h: number): Shard[] {
+  const [ox, oy] = [w / 2, h * 0.48]
+  const spokes = 15
+  const rings = [0, 0.1, 0.24, 0.46, 0.8, 1.5]
+  const reach = Math.hypot(w, h) * 0.5
+  const point = (r: number, i: number): [number, number] => {
+    const n = ((i % spokes) + spokes) % spokes
+    const j = Math.sin(n * 7.3 + r * 3.1) * 0.5
+    const a = ((n + j * 0.7) / spokes) * TAU
+    const d = rings[r] * reach * (1 + Math.sin(n * 3.7 + r * 5.3) * 0.22)
+    return [ox + Math.cos(a) * d, oy + Math.sin(a) * d]
+  }
+  const all: Shard[] = []
+  for (let r = 0; r < rings.length - 1; r++)
+    for (let i = 0; i < spokes; i++) {
+      const quad = [point(r, i), point(r + 1, i), point(r + 1, i + 1), point(r, i + 1)]
+      const x = quad.reduce((a, p) => a + p[0], 0) / 4
+      const y = quad.reduce((a, p) => a + p[1], 0) / 4
+      all.push({ x, y, at: quad.map((p) => [p[0] - x, p[1] - y]), far: r / rings.length, spin: Math.sin(i * 9 + r) * 0.05, flip: 0.03 + Math.abs(Math.sin(i * 5 + r)) * 0.07, tone: 60 + ((i * 53 + r * 31) % 150) })
+    }
+  return all
+}
+
 export class View {
   private c: Ctx
   private w = 1
@@ -79,6 +105,9 @@ export class View {
   private frame = 0
   private stage: StageName = 'dusk'
   private invert = 0 // 奥義のとどめで、色を反転させる
+  private shards: Shard[] = []
+  private frozen?: HTMLCanvasElement
+  private last3?: World3
   private combo = { n: 0, who: 0, life: 0, pop: 0 } // 連撃の数
   private burstOut = { t: 0, x: 0, y: 0, z: 0, dx: 0, dy: 0, color: '#fff' } // 撃破の演出
   /** 入れると、キャラと舞台は 3D 側が描き、ここは演出だけを上に重ねる */
@@ -213,6 +242,7 @@ export class View {
     if (!still) this.frame++
     this.kinds = [w.fighters[0].kind, w.fighters[1].kind]
     this.stage = w.stage
+    this.last3 = w
     this.puffs = []
     if (this.winner) return this.victory(w as unknown as World)
     const busy = w.fighters.some((f) => f.state === 'attack' && f.move === 'ult') || w.shots.some((s) => ['hammer', 'spear', 'rain', 'gale', 'ghost', 'maw'].includes(s.kind))
@@ -1170,6 +1200,118 @@ export class View {
   celebrate(who: number) {
     this.winner = { who, t: 0 }
     this.white = 1
+    this.shards = []
+    if (!this.solid) return
+    // 決着の瞬間の画面を写しとる
+    const { solid } = this
+    solid.render(this.last3!, this.bodies, this.frame, 0, true)
+    const copy = document.createElement('canvas')
+    copy.width = Math.round(this.w)
+    copy.height = Math.round(this.h)
+    const g = copy.getContext('2d')!
+    g.drawImage(solid.picture, 0, 0, copy.width, copy.height)
+    // 強い対比の白黒にしておく
+    for (const [mode, color, power] of [['saturation', '#808080', 1], ['overlay', '#808080', 1], ['color-dodge', '#404040', 1], ['multiply', '#c8c8d0', 1]] as const) {
+      g.globalCompositeOperation = mode
+      g.globalAlpha = power
+      g.fillStyle = color
+      g.fillRect(0, 0, copy.width, copy.height)
+    }
+    this.frozen = copy
+    this.shards = shatter(this.w, this.h)
+  }
+  /** 結果まで飛ばす */
+  skip() {
+    if (this.winner) this.winner.t = Math.max(this.winner.t, SHOW.result)
+    this.shards = []
+  }
+
+  /** 3D の決着：白黒で止まる → ひび割れて砕け散る → 勝者の登場。負けは静かに暗くなる */
+  private triumph(w: World, who: number, t: number) {
+    const { c, w: width, h, frozen } = this
+    const lost = who === 1
+    const kind = this.kinds[0]
+    const side = lost ? 0 : who
+    this.solid!.celebrate(lost ? kind : this.kinds[who], skinOf(this.kinds, side), lost, t)
+    c.clearRect(0, 0, width, h)
+    void w
+    if (frozen && lost && t < 50) {
+      c.globalAlpha = 1 - t / 50
+      c.drawImage(frozen, 0, 0, width, h)
+    } else if (frozen && !lost && t < SHOW.shatter + 14) {
+      const flying = Math.max(0, t - 26)
+      if (!flying) {
+        c.drawImage(frozen, 0, 0, width, h)
+        // 最初の数コマは反転させる
+        c.fillStyle = '#fff'
+        if (t < 5 && !this.calm.matches) {
+          c.globalAlpha = 1
+          c.globalCompositeOperation = 'difference'
+          c.fillRect(0, 0, width, h)
+        }
+        c.globalAlpha = 1
+        c.globalCompositeOperation = 'source-over'
+      }
+      const [ox, oy] = [width / 2, h * 0.48]
+      for (const s of this.shards) {
+        const grow = Math.max(0, Math.min(1, (t - 8 - s.far * 12) / 5))
+        if (!flying && !grow) continue
+        const f = Math.max(0, flying - s.far * 6)
+        c.save()
+        if (flying) {
+          c.globalAlpha = Math.max(0, 1 - f / 44)
+          c.translate(s.x + (s.x - ox) * f * 0.035, s.y + (s.y - oy) * f * 0.02 + f * f * 0.42)
+          c.rotate(s.spin * f)
+          c.scale(1 + f * 0.012, (1 + f * 0.012) * Math.cos(s.flip * f))
+        } else c.translate(s.x, s.y)
+        c.beginPath()
+        s.at.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y)))
+        c.closePath()
+        if (flying) {
+          c.save()
+          c.clip()
+          c.drawImage(frozen, -s.x, -s.y, width, h)
+          c.fillStyle = `rgb(${s.tone} ${s.tone} ${s.tone + 12} / 0.42)`
+          c.fillRect(-s.x, -s.y, width, h)
+          c.restore()
+        }
+        c.lineWidth = flying ? 2 : 1 + grow * 3
+        c.strokeStyle = '#fff'
+        c.stroke()
+        c.restore()
+      }
+    }
+    c.globalAlpha = 1
+    const k = KINDS[lost ? kind : this.kinds[who]]
+    const tall = width < h
+    if (lost) {
+      const show = Math.max(0, Math.min(1, (t - 110) / 50))
+      c.globalAlpha = show
+      c.textAlign = 'center'
+      c.fillStyle = '#c9d8ea'
+      const size = Math.min(width, h) * 0.085
+      c.font = `500 ${size}px ${MINCHO}`
+      c.fillText('敗　北', width / 2, h * 0.17)
+    } else if (t > SHOW.word + 24) {
+      // 名と決めぜりふは、端に縦書きで
+      const line = `${k.name}　${k.winLine}`
+      const size = Math.max(18, Math.min(30, h * 0.6 / line.length))
+      c.globalAlpha = Math.min(1, (t - SHOW.word - 24) / 14)
+      c.font = `800 ${size}px ${MINCHO}`
+      c.textAlign = 'center'
+      c.lineJoin = 'round'
+      c.lineWidth = size * 0.3
+      c.strokeStyle = INK
+      ;[...line].forEach((ch, i) => {
+        if (i > (t - SHOW.word - 24) / 2) return
+        const mark = '、。'.includes(ch)
+        const [x, y] = [width - size * (tall ? 1 : 1.3) + (mark ? size * 0.55 : 0), h * 0.06 + (i + 1) * size * 1.08 - (mark ? size * 0.5 : 0)]
+        c.strokeText(ch, x, y)
+        c.fillStyle = i < k.name.length ? skinOf(this.kinds, who).gold : '#fff'
+        c.fillText(ch, x, y)
+      })
+    }
+    c.globalAlpha = 1
   }
 
   /** 勝利の演出。勝ったキャラが大きく現れ、名と、せりふが出る */
@@ -1184,19 +1326,7 @@ export class View {
     const wide = width > h
     c.save()
     if (this.solid) {
-      const bodies: (Body | null)[] = [null, null]
-      bodies[v.who] = { pose: this.winPose(f.kind, t), flash: false, hide: false }
-      Object.assign(f, { x: 0, y: 0, z: 0 })
-      this.solid.render(w as unknown as World3, bodies, this.frame++, 0, false, { who: v.who, t, kind: 'win' })
-      c.clearRect(0, 0, width, h)
-      this.petals(skin.glow, skin.gold, t)
-      this.winnerText(k, skin, t, wide)
-      if (this.white > 0.02) {
-        c.globalAlpha = this.white * (this.calm.matches ? 0.2 : 0.9)
-        c.fillStyle = '#fff'
-        c.fillRect(0, 0, width, h)
-        this.white *= 0.86
-      }
+      this.triumph(w, v.who, t)
       c.restore()
       return
     }

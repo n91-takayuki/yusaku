@@ -423,6 +423,14 @@ export class Warrior3D {
   }
 
   /** 当たった瞬間に白く光らせる。色を渡すと、全身がその色の影になる */
+  /** 頭から足までの高さ（武器とはたなびく布は数えない） */
+  get tall() {
+    this.root.updateMatrixWorld(true)
+    const box = new T.Box3()
+    for (const o of [this.torso, this.skirt, this.head, ...this.feet]) box.expandByObject(o)
+    return box.max.y - this.root.position.y
+  }
+
   /** 当たった瞬間は白く、撃破のねらいどきは赤く脈打つ（alarm は 0〜1） */
   shine(on: boolean, color = '#ffffff', alarm = 0) {
     if (!on && alarm > 0) {

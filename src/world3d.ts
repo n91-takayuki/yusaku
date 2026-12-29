@@ -7,6 +7,7 @@ import { SCENERY } from './scenery'
 import { ARENA, edgeOf, ripe, type Fighter3, type Shot3, type World3 } from './sim3'
 import type { GameEvent } from './sim'
 import type { StageName } from './stages'
+import { Triumph } from './triumph3d'
 import { skinOf, type Pose, type Skin } from './warriors'
 
 const FOV = 52
@@ -890,6 +891,26 @@ export class World3D {
       }
     }
     if (f.move === 'ult' && live && f.t % 3 === 0) fx.geyser(f.x, -f.y, f.z, 7, 60, 20, [skin.glow, '#ffffff'], 9)
+  }
+
+  private triumph?: Triumph
+  private party = '' // 今の勝利画面の組み合わせ
+  /** 勝利（lost なら敗北）の画面。t は決着からの時間 */
+  celebrate(kind: KindName, skin: Skin, lost: boolean, t: number) {
+    const show = (this.triumph ??= new Triumph())
+    const key = `${kind}${skin.main}${lost}`
+    if (this.party !== key) {
+      show.open(kind, skin, lost)
+      this.party = key
+    }
+    show.camera.aspect = this.w / this.h
+    show.update(t, this.w > this.h, this.calm.matches)
+    show.camera.updateProjectionMatrix()
+    this.gl.render(show.scene, show.camera)
+  }
+  /** 今の画面を、2D の絵として使う */
+  get picture() {
+    return this.canvas
   }
 
   /** title なら、舞台のまわりをゆっくり回る */

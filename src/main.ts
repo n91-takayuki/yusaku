@@ -11,7 +11,9 @@ import { choose, forget, own, playOwn, recall } from './ownsong'
 import { createWorld3, idle3, step3, type World3 } from './sim3'
 import { createWorld, CUTIN, idle, RULES, STAGE_NAMES, step, type World } from './sim'
 import { duckMusic, heatMusic, music, playMusic, pumpMusic, strikeMusic } from './music'
-import { audio, play, sound, unlock } from './sound'
+import type { MoveName } from './moves'
+import { SHOW } from './show'
+import { audio, finale, play, sound, unlock } from './sound'
 import { drawWarrior, skinOf } from './warriors'
 import type { World3D } from './world3d'
 
@@ -185,6 +187,7 @@ function start() {
   document.querySelectorAll('.who').forEach((el, i) => (el.textContent = `${i % 2 ? 'CPU' : 'きみ'} ${KINDS[kinds[i % 2]].name}`))
   ending = 0
   slow = 0
+  for (const t of tally) Object.assign(t, { chain: 0, dealt: 0, last: '' })
   playMusic(null)
   show('play')
 }
@@ -211,7 +214,11 @@ document.addEventListener('visibilitychange', () => {
 addEventListener('blur', pause)
 
 // 勝利の演出は、触ると先へ進む
-addEventListener('pointerdown', () => screen === 'victory' && ending > 60 && result())
+addEventListener('pointerdown', () => {
+  if (screen !== 'victory' || ending <= 24) return
+  view.skip()
+  result()
+})
 $('toHelp').addEventListener('click', () => show('help'))
 
 const cards = [...document.querySelectorAll<HTMLElement>('.card')].map((el) => ({
@@ -266,18 +273,35 @@ function hud() {
   write($('banner'), banner)
 }
 
+/** 試合の記録。結果に出す */
+const tally = [0, 1].map(() => ({ chain: 0, dealt: 0, last: '' as MoveName | '' }))
+const MOVE_NAMES: Partial<Record<MoveName, string>> = { jab: '連続斬り', side: '横こうげき', up: '上こうげき', down: '下こうげき', air: '空中こうげき', airUp: '空中・上', airDown: '空中・下', throw: '投げ', riposte: '返し技' }
+function count() {
+  for (const e of world.events)
+    if (e.type === 'hit') {
+      const t = tally[1 - e.who]
+      t.dealt += e.damage
+      t.chain = Math.max(t.chain, e.chain ?? 0)
+      if (e.by) t.last = e.by
+    }
+}
 function result() {
   const won = world.winner === 0
-  $('resultTitle').textContent = won ? '勝利！' : '敗北…'
-  const [a, b] = world.fighters
-  $('resultText').textContent = world.sudden
-    ? '延長戦で決着'
-    : world.time <= 0
-      ? '時間切れ。残りストックとダメージで決着'
-      : `残り時間 ${clockText(world.time)} で決着`
-  $('scoreYou').textContent = `ストック ${Math.max(0, a.stocks)}`
-  $('scoreCpu').textContent = `ストック ${Math.max(0, b.stocks)}`
-  $('resultText').textContent += `（CPU：${LEVEL_NAMES[level.value]}）`
+  const side = world.winner ?? 0
+  // 連撃とダメージは自分の記録、決まり手は勝負を決めた技
+  const t = tally[0]
+  const last = tally[side].last
+  const { specials } = KINDS[world.fighters[side].kind]
+  $('resultTitle').textContent = won ? '勝利' : '敗北'
+  $('resultText').textContent = `${world.sudden ? '延長戦で決着' : world.time <= 0 ? '時間切れ' : `残り ${clockText(world.time)}`}・CPU ${LEVEL_NAMES[level.value]}`
+  const item = (id: string, text: string) => {
+    $(id).textContent = text
+    $(id).parentElement!.hidden = !text
+  }
+  item('bestChain', t.chain ? `${t.chain}連撃` : '')
+  item('dealt', `${Math.round(t.dealt)}%`)
+  item('decider', last ? (MOVE_NAMES[last] ?? specials[last as 'rush']) : '')
+  $('result').classList.toggle('lost', !won)
   show('result')
 }
 
@@ -294,7 +318,7 @@ function tick() {
     else step(world, [cpus[0](world), cpus[1](world)])
     return advance(() => {})
   }
-  if (screen === 'victory' && ++ending > 270) return result()
+  if (screen === 'victory' && ++ending > (view.solid ? SHOW.result : 270)) return result()
   if (screen !== 'play') return
   // 撃破の瞬間は、3回に1回だけ進めてスローにする
   if (slow > 0 && slow-- % 3) return
@@ -311,17 +335,19 @@ function tick() {
     const input = controls.read()
     step(world, [over ? idle() : controls.mode === 'easy' ? assist(world, input) : input, cpus[1](world)])
   }
+  count()
   advance(() => play(world.events, world.fighters.map((f) => f.kind) as [KindName, KindName]))
   hud()
   if (world.events.some((e) => (e.type === 'hit' && (e.tier === 2 || e.fatal)) || e.type === 'ko')) press = 16
   // 撃破の一撃は、当たった瞬間からスローにする
   if (world.events.some((e) => e.type === 'hit' && e.fatal)) slow = 48
   if (world.events.some((e) => e.type === 'ko')) slow = world.phase === 'over' ? 80 : 34
-  if (world.phase === 'over' && ++ending > 60) {
+  if (world.phase === 'over' && ++ending > (view.solid ? 34 : 60)) {
     // 勝利の演出へ
     ending = 0
     view.celebrate(world.winner!)
     playMusic(null)
+    if (view.solid) finale(world.fighters[world.winner!].kind, world.winner === 1)
     show('victory')
   }
 }
@@ -338,7 +364,9 @@ function score() {
   if (mine) return playMusic(null)
   if (!music.on) return
   if (screen === 'pause') return duckMusic(0.25)
-  playMusic(screen === 'play' ? 'battle' : screen === 'victory' || screen === 'result' ? 'victory' : 'title')
+  // 負けたあとは、雨の音だけ
+  const quiet = view.solid && world.winner === 1 && (screen === 'victory' || screen === 'result')
+  playMusic(quiet ? null : screen === 'play' ? 'battle' : screen === 'victory' || screen === 'result' ? (screen === 'victory' && ending < SHOW.word ? null : 'victory') : 'title')
   if (screen === 'play') {
     const [me, foe] = world.fighters
     heatMusic(world.sudden || world.time < 1800 ? 3 : me.stocks === 1 || foe.stocks === 1 ? 2 : me.damage >= 100 || foe.damage >= 100 ? 1 : 0)

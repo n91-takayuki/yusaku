@@ -1,4 +1,5 @@
 import type { KindName } from './kinds'
+import { SHOW } from './show'
 import type { GameEvent } from './sim'
 
 // 効果音はすべてその場で合成する。素材ファイルは使わない
@@ -145,6 +146,39 @@ function impact(kind: KindName, tier: 0 | 1 | 2, chain: number, fatal: boolean) 
     tone(46, 27, 1.7, 0.9, 'sine', 0.05)
     tone(1800, 70, 0.9, 0.14, 'sawtooth', 0.05)
   }
+}
+
+/** 決着のあとの音。登場の見せ場と、文字が打ちつけられる時刻に合わせる */
+export function finale(kind: KindName, lost: boolean) {
+  if (!sound.on || ctx?.state !== 'running') return
+  if (lost) {
+    hiss(2600, 6, 0.1, 0, 1800) // 雨
+    hiss(900, 6, 0.09, 0.2)
+    tone(1900, 1850, 1.4, 0.05, 'triangle', 1.23) // 武器が落ちる
+    tone(2700, 2650, 0.9, 0.03, 'sine', 1.24)
+    tone(120, 70, 0.4, 0.14, 'sine', 1.23)
+    return
+  }
+  tone(60, 40, 0.5, 0.5, 'sine')
+  for (let i = 0; i < 9; i++) tone(2400 + ((i * 733) % 2600), 1900 + ((i * 411) % 1200), 0.35, 0.05, 'triangle', 0.36 + i * 0.03) // 割れる
+  hiss(5200, 0.7, 0.8, 0.42, 1800)
+  const at = (SHOW.enter + { guren: 78, gougan: 42, shigure: 72, hayate: 84, yugen: 74 }[kind]) / 60
+  if (kind === 'guren') {
+    tone(70, 230, 1.1, 0.25, 'sawtooth', at - 1.1)
+    hiss(500, 1.2, 0.5, at - 1.2, 1600)
+    tone(2600, 5200, 0.2, 0.12, 'triangle', at)
+  } else if (kind === 'shigure') {
+    hiss(3600, at - 0.8, 0.5, 0.8, 3200)
+    tone(180, 90, 0.2, 0.4, 'triangle', at - 0.1)
+  } else if (kind === 'hayate') hiss(400, 1.5, 0.7, at - 1.5, 2600)
+  else if (kind === 'yugen') for (let i = 0; i < 8; i++) tone(520 * 2 ** ([0, 1, 5, 7, 8, 12, 13, 17][i] / 12), 515 * 2 ** ([0, 1, 5, 7, 8, 12, 13, 17][i] / 12), 1.1, 0.09, 'sine', at + i * 0.06)
+  boom(kind === 'gougan' ? 1 : 0.5, at)
+  // 勝、利
+  for (const d of [0, 9 / 60]) {
+    boom(0.8, SHOW.word / 60 + d)
+    tone(130, 44, 0.5, 0.6, 'square', SHOW.word / 60 + d)
+  }
+  gong(0.4, SHOW.word / 60 + 0.15)
 }
 
 export function play(events: GameEvent[], kinds: [KindName, KindName]) {
