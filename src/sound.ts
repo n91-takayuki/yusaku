@@ -46,12 +46,20 @@ export function unlock() {
   for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
 }
 
+/** 決着の音だけを通す所。飛ばしたときに、まだ鳴っていない音ごと消す */
+let ending: GainNode | null = null
+let inEnding = false
+export function hush() {
+  if (ctx && ending) ending.gain.setTargetAtTime(0, ctx.currentTime, 0.05)
+  ending = null
+}
+
 function envelope(volume: number, length: number, delay: number) {
   const g = ctx!.createGain()
   const t = ctx!.currentTime + delay
   g.gain.setValueAtTime(volume, t)
   g.gain.exponentialRampToValueAtTime(0.001, t + length)
-  g.connect(bus!)
+  g.connect(inEnding && ending ? ending : bus!)
   return { g, t }
 }
 function tone(from: number, to: number, length: number, volume: number, type: OscillatorType = 'triangle', delay = 0) {
@@ -159,6 +167,10 @@ export function finale(kind: KindName, lost: boolean) {
     tone(120, 70, 0.4, 0.14, 'sine', 1.23)
     return
   }
+  hush()
+  ending = ctx.createGain()
+  ending.connect(bus!)
+  inEnding = true
   tone(60, 40, 0.5, 0.5, 'sine')
   for (let i = 0; i < 9; i++) tone(2400 + ((i * 733) % 2600), 1900 + ((i * 411) % 1200), 0.35, 0.05, 'triangle', 0.36 + i * 0.03) // 割れる
   hiss(5200, 0.7, 0.8, 0.42, 1800)
@@ -179,6 +191,7 @@ export function finale(kind: KindName, lost: boolean) {
     tone(130, 44, 0.5, 0.6, 'square', SHOW.word / 60 + d)
   }
   gong(0.4, SHOW.word / 60 + 0.15)
+  inEnding = false
 }
 
 export function play(events: GameEvent[], kinds: [KindName, KindName]) {

@@ -1220,6 +1220,10 @@ export class View {
     this.frozen = copy
     this.shards = shatter(this.w, this.h)
   }
+  /** 勝利の演出を1/60秒進める。画面の書きかえ回数が違っても、音とずれない */
+  age() {
+    if (this.winner) this.winner.t++
+  }
   /** 結果まで飛ばす */
   skip() {
     if (this.winner) this.winner.t = Math.max(this.winner.t, SHOW.result)
@@ -1293,9 +1297,9 @@ export class View {
       c.font = `500 ${size}px ${MINCHO}`
       c.fillText('敗　北', width / 2, h * 0.17)
     } else if (t > SHOW.word + 24) {
-      // 名と決めぜりふは、端に縦書きで
+      // 名と決めぜりふは、端に縦書きで。縦向きでは「勝利」の下の左端に置く
       const line = `${k.name}　${k.winLine}`
-      const size = Math.max(18, Math.min(30, h * 0.6 / line.length))
+      const size = Math.max(14, Math.min(tall ? Math.min(26, width * 0.05) : 30, (h * (tall ? 0.46 : 0.6)) / line.length))
       c.globalAlpha = Math.min(1, (t - SHOW.word - 24) / 14)
       c.font = `800 ${size}px ${MINCHO}`
       c.textAlign = 'center'
@@ -1305,7 +1309,7 @@ export class View {
       ;[...line].forEach((ch, i) => {
         if (i > (t - SHOW.word - 24) / 2) return
         const mark = '、。'.includes(ch)
-        const [x, y] = [width - size * (tall ? 1 : 1.3) + (mark ? size * 0.55 : 0), h * 0.06 + (i + 1) * size * 1.08 - (mark ? size * 0.5 : 0)]
+        const [x, y] = [(tall ? size : width - size * 1.3) + (mark ? size * 0.55 : 0), (tall ? h * 0.04 + width * 0.5 : h * 0.06) + (i + 1) * size * 1.08 - (mark ? size * 0.5 : 0)]
         c.strokeText(ch, x, y)
         c.fillStyle = i < k.name.length ? skinOf(this.kinds, who).gold : '#fff'
         c.fillText(ch, x, y)
@@ -1318,7 +1322,7 @@ export class View {
   private victory(w: World) {
     const { c, w: width, h } = this
     const v = this.winner!
-    const t = v.t++
+    const { t } = v
     const f = w.fighters[v.who]
     const skin = skinOf(this.kinds, v.who)
     const k = KINDS[f.kind]

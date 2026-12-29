@@ -374,6 +374,13 @@ export class Warrior3D {
     if (kind === 'yugen') {
       this.eyes.position.set(8, 6, 0)
       this.eyes.scale.setScalar(1.15)
+      // 明るい紙の上でも目が分かるように、まわりを暗くくりぬく
+      for (const eye of [...this.eyes.children]) {
+        const hole = new T.Mesh(new T.BoxGeometry(2, 8, 13), toon(INK))
+        hole.position.copy(eye.position).add(new T.Vector3(-1.2, 0, 0))
+        hole.rotation.copy(eye.rotation)
+        this.eyes.add(hole)
+      }
     }
     inner.add(this.torso, this.skirt, this.head)
 

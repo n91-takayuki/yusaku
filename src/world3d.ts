@@ -904,7 +904,7 @@ export class World3D {
       this.party = key
     }
     show.camera.aspect = this.w / this.h
-    show.update(t, this.w > this.h, this.calm.matches)
+    show.update(t, this.w > this.h, this.calm.matches, this.h)
     show.camera.updateProjectionMatrix()
     this.gl.render(show.scene, show.camera)
   }

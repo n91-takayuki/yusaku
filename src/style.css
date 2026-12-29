@@ -588,8 +588,31 @@ body:not(.solid) [data-mode='easy'] #stick,
 
 @media (max-width: 900px) {
   .strip {
+    gap: 10px;
+  }
+
+  .strip dl {
+    gap: 14px;
+  }
+
+  .strip dd {
+    font-size: 19px;
+  }
+
+  .strip button {
+    padding: 0 14px;
+  }
+
+  #resultText {
+    display: none;
+  }
+}
+
+/* 電話の縦向きだけは2段。勝者は帯より上に立つ */
+@media (max-width: 600px) {
+  .strip {
     flex-wrap: wrap;
-    justify-content: space-between;
+    gap: 6px 10px;
   }
 
   .strip dl {
@@ -597,7 +620,7 @@ body:not(.solid) [data-mode='easy'] #stick,
     justify-content: space-between;
   }
 
-  #resultText {
+  .strip button {
     flex: 1;
   }
 }

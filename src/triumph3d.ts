@@ -2,7 +2,7 @@
 import * as T from 'three'
 import { KINDS, type KindName } from './kinds'
 import { Warrior3D, toon, weapon3d } from './model3d'
-import { SHOW } from './show'
+import { BAR, SHOW } from './show'
 import type { Pose, Skin } from './warriors'
 
 const N = 420
@@ -12,8 +12,8 @@ const out = (v: number) => 1 - (1 - Math.max(0, Math.min(1, v))) ** 3
 const rnd = (i: number, k = 1) => (((Math.sin(i * 12.9898 * k + k * 4.1) * 43758.5453) % 1) + 1) % 1
 /** 技を決めた瞬間（登場が始まってからの時間） */
 const PEAK: Record<KindName, number> = { guren: 78, gougan: 42, shigure: 72, hayate: 84, yugen: 74 }
-/** 決めの武器の角度と、体の大きさに対する画面の高さの割合 */
-const HOLD: Record<KindName, number> = { guren: -40, gougan: -12, shigure: -20, hayate: -30, yugen: -30 }
+/** 決めの武器の角度。顔と「利」の字をふさがない向き（剛巌は肩にかつぎ、幽玄は鎌を前へ下げる） */
+const HOLD: Record<KindName, number> = { guren: -41, gougan: -142, shigure: 48, hayate: -30, yugen: 34 }
 /** 体の向き。武器が顔の前を通らないように、少し横を向く */
 const TURN: Record<KindName, number> = { guren: 0.95, gougan: 0.75, shigure: 0.85, hayate: 0.7, yugen: 0.8 }
 
@@ -45,6 +45,8 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
   private shake = 0
   private near = 0
   private tall = 120
+  private last = -1 // 前に描いた時刻
+  private now = 0
 
   constructor() {
     this.bits = new T.InstancedMesh(new T.BoxGeometry(1, 1, 1), new T.MeshBasicMaterial(), N)
@@ -77,7 +79,7 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
       w.material.dispose()
     }
     this.words = []
-    Object.assign(this, { kind, skin, lost })
+    Object.assign(this, { kind, skin, lost, last: -1, shake: 0 })
     this.bits.geometry.dispose()
     this.bits.geometry = lost || kind === 'shigure' ? new T.BoxGeometry(1, 1, 1) : kind === 'guren' ? new T.ConeGeometry(0.6, 2, 6) : kind === 'gougan' ? new T.DodecahedronGeometry(1, 0) : kind === 'hayate' ? new T.BoxGeometry(1, 1, 1) : new T.SphereGeometry(1, 10, 8)
     ;(this.back.material.uniforms.color.value as T.Color).set(lost ? '#22364e' : kind === 'gougan' ? '#b0711c' : skin.glow)
@@ -94,7 +96,8 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
     this.scene.add(this.hero.root)
     this.hero.root.scale.setScalar(KINDS[kind].body.height / 88)
     this.hero.set({ time: 0, weapon: HOLD[kind] })
-    this.tall = this.hero.tall
+    // 幽玄は宙に浮いているぶんも見込む
+    this.tall = this.hero.tall + (kind === 'yugen' ? 12 : 0)
     if (kind === 'shigure') {
       // 大きく開く傘
       const g = new T.Group()
@@ -167,6 +170,11 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
     if (color) this.bits.setColorAt(i, this.c.set(color))
   }
 
+  /** 時刻 at を、いま通りすぎたか。1コマに何回進んでも、1度だけ成り立つ（途中を飛ばしたときは除く） */
+  private hit(at: number) {
+    return this.last < at && this.now >= at && this.now - this.last < 20
+  }
+
   /** 登場の動き。e は登場が始まってからの時間 */
   private enter(e: number): Pose {
     const { kind, skin } = this
@@ -174,13 +182,13 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
     const peak = PEAK[kind]
     const after = e - peak
     const hold = HOLD[kind]
-    const pose: Pose = { time: e, weapon: hold, power: kind === 'yugen' ? 0 : after > 0 ? 1 : 0.4 }
+    const pose: Pose = { time: e, weapon: hold, power: kind === 'yugen' || (kind === 'shigure' && after > 0) ? 0 : after > 0 ? 1 : 0.4 }
     root.position.set(0, 0, 0)
     root.scale.setScalar(KINDS[kind].body.height / 88)
     root.rotation.set(0, -Math.PI / 2 + TURN[kind], 0)
-    if (after === 0) this.shake = kind === 'gougan' ? 60 : 34
+    if (this.hit(SHOW.enter + peak)) this.shake = kind === 'gougan' ? 60 : 34
     this.lamp.position.set(0, 90, 90)
-    this.lamp.intensity = after >= 0 ? 7 * Math.exp(-after / 14) + 1.4 : 0.6
+    this.lamp.intensity = after >= 0 ? 7 * Math.exp(-after / 14) + (kind === 'yugen' ? 0.2 : 1.4) : 0.6 // 幽玄は顔の紙が白く飛ぶと、目が見えない
 
     if (kind === 'guren') {
       // 炎の竜が迫り、一太刀で上下に裂ける
@@ -295,7 +303,7 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
   }
 
   /** 負けたとき。雨の中へ武器が落ち、静かに濡れていく */
-  private rain(t: number) {
+  private rain(t: number, wide: boolean) {
     for (let i = 0; i < N; i++) {
       const splash = i > 330
       const x = (rnd(i) - 0.5) * 620
@@ -309,22 +317,23 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
     // 落ちて、地面に突き立ち、わずかに揺れて止まる
     const k = Math.min(1, Math.max(0, t - 40) / 34)
     const hit = Math.max(0, t - 74)
-    g.position.set(0, 74 + 280 * (1 - k * k), 0)
+    g.position.set(0, (this.kind === 'shigure' ? 26 : 74) + 280 * (1 - k * k), 0)
     g.rotation.set(0, 0.55, -Math.PI / 2 + 0.2 + (1 - k) * 2.6 + Math.sin(hit * 0.7) * 0.09 * Math.exp(-hit / 12))
-    if (t === 74) this.shake = 5
+    if (this.hit(74)) this.shake = 5
     this.lamp.position.set(0, 60, 80)
     this.lamp.intensity = 0.5
     this.back.material.uniforms.power.value = 0.75 * smooth(t / 60)
-    const far = 330 + t * 0.12
+    const far = (330 + t * 0.12) * (wide ? 1 : 1.35)
     this.camera.position.set(40, 46, far)
     this.camera.lookAt(0, 84, 0)
   }
 
   /** t は決着からの時間。calm なら揺らさない */
-  update(t: number, wide: boolean, calm: boolean) {
+  update(t: number, wide: boolean, calm: boolean, high: number) {
+    this.now = t
     const u = this.back.material.uniforms
     u.t.value = t
-    if (this.lost) this.rain(t)
+    if (this.lost) this.rain(t, wide)
     else {
       const e = t - SHOW.enter
       this.near = smooth((t - SHOW.close) / 30)
@@ -332,27 +341,29 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
       this.hero!.set(pose)
       const { near } = this
       u.power.value = 0.25 + 0.75 * smooth((e - PEAK[this.kind]) / 20)
-      // 決め：低い位置から見上げ、体を画面の高さの8割にする
+      // 決め：低い位置から見上げる。足もとは結果の帯より上に置き、縦向きでは頭の上に文字の場所をあける
       const { tall } = this
       this.camera.fov = 34
-      const d = tall / (wide ? 0.8 : 0.6) / (2 * Math.tan((17 * Math.PI) / 180))
+      const foot = wide ? BAR / high + 0.025 : 0.17
+      const part = wide ? Math.min(0.8, (1 - foot) * 0.9) : 0.52
+      const d = tall / part / (2 * Math.tan((17 * Math.PI) / 180))
       const from = new T.Vector3(150, 120, 560)
       const to = new T.Vector3(Math.sin(t / 130) * 14, tall * 0.13, d)
       this.camera.position.lerpVectors(from, to, near)
-      this.camera.lookAt(new T.Vector3(0, 96, 0).lerp(new T.Vector3(0, tall * (wide ? 0.487 : 0.52), 0), near))
+      this.camera.lookAt(new T.Vector3(0, 96, 0).lerp(new T.Vector3(0, (tall / part) * (0.5 - foot), 0), near))
       this.words.forEach((w, i) => {
         const v = t - SHOW.word - i * 9
         w.visible = v >= 0
         if (v < 0) return
-        if (v === 1) this.shake = 30
-        // 勝者の後ろの面に、画面からはみ出す大きさで置く
+        if (this.hit(SHOW.word + i * 9 + 1)) this.shake = 30
+        // 勝者の後ろの面に、体の左右（縦向きでは頭の上）へ分けて置く。体で隠さない
         const depth = 330
-        const high = 2 * (d + depth) * Math.tan((17 * Math.PI) / 180)
-        const broad = high * this.camera.aspect
+        const span = 2 * (d + depth) * Math.tan((17 * Math.PI) / 180)
+        const broad = span * this.camera.aspect
         const slam = 1 + (1 - out(v / 7)) * 2.4
-        const glyph = wide ? Math.max(high * 0.9, broad * 0.56) : broad * 1.08
+        const glyph = wide ? Math.min(span * 0.72, broad * 0.4) : broad * 0.48
         w.position.set(0, 0, 0)
-        const at = wide ? new T.Vector3((i ? 1 : -1) * broad * 0.285, high * (i ? -0.02 : 0.03), 0) : new T.Vector3((i ? 1 : -1) * broad * 0.05, high * (i ? -0.13 : 0.27), 0)
+        const at = wide ? new T.Vector3(broad * (i ? 0.265 : -0.3), span * (i ? 0.08 : 0.12), 0) : new T.Vector3((i ? 1 : -1) * broad * 0.24, span * 0.48 - glyph * (i ? 0.52 : 0.48), 0)
         w.quaternion.copy(this.camera.quaternion)
         w.position.copy(this.camera.position).add(new T.Vector3(at.x, at.y, -(d + depth)).applyQuaternion(this.camera.quaternion))
         w.rotateZ(i ? -0.05 : 0.06)
@@ -366,6 +377,7 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
       this.camera.position.x += (Math.random() - 0.5) * this.shake * 0.4
       this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.4
     }
-    this.shake *= 0.86
+    this.shake *= 0.86 ** Math.max(0, t - this.last)
+    this.last = t
   }
 }

@@ -13,7 +13,7 @@ import { createWorld, CUTIN, idle, RULES, STAGE_NAMES, step, type World } from '
 import { duckMusic, heatMusic, music, playMusic, pumpMusic, strikeMusic } from './music'
 import type { MoveName } from './moves'
 import { SHOW } from './show'
-import { audio, finale, play, sound, unlock } from './sound'
+import { audio, finale, hush, play, sound, unlock } from './sound'
 import { drawWarrior, skinOf } from './warriors'
 import type { World3D } from './world3d'
 
@@ -217,6 +217,7 @@ addEventListener('blur', pause)
 addEventListener('pointerdown', () => {
   if (screen !== 'victory' || ending <= 24) return
   view.skip()
+  hush()
   result()
 })
 $('toHelp').addEventListener('click', () => show('help'))
@@ -318,6 +319,7 @@ function tick() {
     else step(world, [cpus[0](world), cpus[1](world)])
     return advance(() => {})
   }
+  if (screen === 'victory' || screen === 'result') view.age()
   if (screen === 'victory' && ++ending > (view.solid ? SHOW.result : 270)) return result()
   if (screen !== 'play') return
   // 撃破の瞬間は、3回に1回だけ進めてスローにする
