@@ -1,12 +1,33 @@
 // 3D の技の光。火花、広がる輪、斬撃の三日月、光の柱をまとめて動かす
 import * as T from 'three'
 import type { KindName } from './kinds'
+import { picture } from './look3d'
 
 const UP = new T.Vector3(0, 1, 0)
 
 const MAX = 900
 /** 光。重なっても白く飛ばないように、色の付いた面として重ねる */
-const glow = (color = '#fff') => new T.MeshBasicMaterial({ color, transparent: true, depthWrite: false, side: T.DoubleSide, fog: false })
+const SHADE: Partial<Record<Shape['kind'], string>> = {
+  // 斬撃は、刃の通ったふちだけが白く熱い
+  slash: 'float r = length(vP.xz); diffuseColor.a *= pow(smoothstep(.36,1.,r),1.7)*(.7+.3*sin(r*70.)); diffuseColor.rgb = diffuseColor.rgb*.75+vec3(1.1)*smoothstep(.95,1.,r);',
+  blade: 'float r = length(vP.xz); diffuseColor.a *= pow(smoothstep(.36,1.,r),1.7)*(.7+.3*sin(r*70.)); diffuseColor.rgb = diffuseColor.rgb*.75+vec3(1.1)*smoothstep(.95,1.,r);',
+  pillar: 'float r = atan(vP.z,vP.x); diffuseColor.a *= (.35+.65*pow(abs(sin(r*7.+vP.y*9.)),3.))*smoothstep(.5,.1,vP.y);',
+  spout: 'float r = atan(vP.z,vP.x); diffuseColor.a *= (.45+.55*abs(sin(r*5.+vP.y*4.)))*smoothstep(1.,.3,vP.y);',
+  flame: 'diffuseColor.a *= smoothstep(1.,-.6,vP.y); diffuseColor.rgb += vec3(.7)*smoothstep(-.2,-1.,vP.y);',
+  trail: 'diffuseColor.a *= smoothstep(-.5,.5,vP.y);',
+}
+function glow(kind: Shape['kind']) {
+  if (kind === 'rock') return new T.MeshStandardMaterial({ map: picture('wall_c'), roughness: 0.9, transparent: true, side: T.DoubleSide })
+  const m = new T.MeshBasicMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, fog: false })
+  const shade = SHADE[kind]
+  if (shade)
+    m.onBeforeCompile = (s) => {
+      s.vertexShader = s.vertexShader.replace('void main() {', 'varying vec3 vP;\nvoid main() {\nvP = position;')
+      s.fragmentShader = s.fragmentShader.replace('void main() {', 'varying vec3 vP;\nvoid main() {').replace('#include <map_fragment>', shade)
+    }
+  m.customProgramCacheKey = () => (shade ? kind : '')
+  return m
+}
 
 /** 三日月の面。始まりが細く、終わりが太い */
 function crescent(sweep: number) {
@@ -49,7 +70,7 @@ function face() {
 
 interface Shape {
   o: T.Object3D
-  m: T.MeshBasicMaterial
+  m: T.MeshBasicMaterial | T.MeshStandardMaterial
   life: number
   max: number
   size: number
@@ -72,7 +93,7 @@ export class Effects {
   private lamp = new T.PointLight('#fff', 0, 1100, 0.5)
   private c = new T.Color()
   /** 1 より大きいと、光がにじむ */
-  heat = 1
+  heat = 1.7
   /** 決めておくと、火花を角ばった粒でなく、柔らかい光で出す */
   soft?: (x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, life: number, color: string, weight: number) => void
   private mat = new T.Matrix4()
@@ -119,13 +140,13 @@ export class Effects {
   private take(kind: Shape['kind'], color: string, size: number, life: number): Shape {
     let s = this.free[kind].pop()
     if (!s) {
-      const m = glow()
+      const m = glow(kind)
       const mesh = new T.Mesh(this.geo[kind], m)
       const o = new T.Group()
       o.add(mesh)
       s = { o, m, life: 0, max: 1, size: 1, kind, spin: 0 }
     }
-    s.m.color.set(color).multiplyScalar(this.heat)
+    s.m.color.set(color).multiplyScalar(kind === 'rock' ? 1.3 : this.heat)
     Object.assign(s, { life, max: life, size, spin: 0, v: undefined, fall: 0 })
     s.o.rotation.set(0, 0, 0)
     s.o.children[0].rotation.set(0, 0, 0)

@@ -511,6 +511,7 @@ body:not(.solid) [data-mode='easy'] #stick,
   height: auto;
   align-items: flex-end;
   padding: 0;
+  overflow: hidden;
   pointer-events: none;
 }
 
@@ -896,4 +897,8 @@ body:has(#title [name='mode'][value='easy']:checked) .how.easy {
   padding-inline: 2px;
   font-size: 0.86em;
   white-space: nowrap;
+}
+
+.start:disabled {
+  opacity: 0.55;
 }

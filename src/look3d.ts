@@ -15,6 +15,11 @@ manager.onLoad = () => {
 }
 /** 画像がそろったら呼ぶ。景色の映り込みは、そのあとに撮り直す */
 export const whenLoaded = (f: () => void) => (loaded ? f() : void waiting.push(f))
+/** 質感の画像を全部読む。遅い回線でも6秒で打ち切り、残りは後から貼られる */
+export function preload() {
+  for (const url of Object.keys(FILES)) picture(url.slice(6, -4))
+  return Promise.race([new Promise<void>((done) => whenLoaded(done)), new Promise<void>((done) => setTimeout(done, 6000))])
+}
 export function picture(name: string) {
   let t = made.get(name)
   if (!t) {
@@ -72,11 +77,11 @@ export function stuff(name: Skin3, o: Option = {}) {
       .replace('#include <map_fragment>', `#include <map_fragment>
 vec3 dirt = texture2D(dirtMap, vMapUv*.8).rgb;
 float grime = smoothstep(.3,.95,dirt.g)*.5;
-${name === 'armor' ? 'float coat = texture2D(roughnessMap, vMapUv).r; diffuseColor.rgb = mix(diffuseColor.rgb*.8, diffuseColor.rgb*paint, coat);' : ''}
+${name === 'armor' ? 'float coat = smoothstep(.12,.55,texture2D(roughnessMap, vMapUv).r); diffuseColor.rgb = mix(diffuseColor.rgb*.8, diffuseColor.rgb*paint, coat);' : ''}
 float worn = ${o.wear ? 'smoothstep(.34,.62, vWear*.9 + (dirt.r-.5)*.5)' : '0.'};
-diffuseColor.rgb = mix(diffuseColor.rgb*(1.-grime), vec3(.62,.58,.54), worn);
+diffuseColor.rgb = mix(diffuseColor.rgb*(1.-grime), vec3(.4,.37,.36), worn);
 ${l ? `float broken = smoothstep(1.-damage, 1.12-damage, texture2D(dirtMap, vMapUv*.21+.37).g*.75+.25);
-float crack = smoothstep(.3,.62, texture2D(dirtMap, vMapUv*1.1).b)*broken;
+float crack = smoothstep(.2,.5, texture2D(dirtMap, vMapUv*1.1).b)*broken;
 diffuseColor.rgb *= 1.-broken*.45;` : ''}`)
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = clamp(mix(roughnessFactor, .32, worn) + grime*.22, .06, 1.);')
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 1., worn);${l ? '\ntotalEmissiveRadiance += vec3(3.4,.72,.08)*crack*min(1.,damage*1.6);' : ''}`)
@@ -195,7 +200,7 @@ export class Finish {
     depthTest: false, uniforms: { map: { value: null }, px: { value: new T.Vector2() } }, vertexShader: VERT,
     fragmentShader: `uniform sampler2D map; uniform vec2 px; varying vec2 u;
 void main(){ vec3 c = (texture2D(map,u+px*vec2(-1.,-1.)).rgb+texture2D(map,u+px*vec2(1.,-1.)).rgb+texture2D(map,u+px*vec2(-1.,1.)).rgb+texture2D(map,u+px*vec2(1.,1.)).rgb)*.25;
-c = min(c, vec3(9.)); float l = max(c.r,max(c.g,c.b)); gl_FragColor = vec4(c*smoothstep(1.05,1.9,l),1.); }`,
+c = min(c, vec3(9.)); float l = max(c.r,max(c.g,c.b)); if (!(l >= 0.)) { c = vec3(0.); l = 0.; } gl_FragColor = vec4(c*smoothstep(1.05,1.9,l),1.); }`,
   })
   private blur = new T.ShaderMaterial({
     depthTest: false, uniforms: { map: { value: null }, dir: { value: new T.Vector2() } }, vertexShader: VERT,

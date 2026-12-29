@@ -1,13 +1,50 @@
-// 「夕焼け城」の新しい景色：雨の夜、ネオンに照らされた未来の城下町
+// 3つの舞台の景色。同じ「機械の城下町」の、雨の夜・月夜の湖・雪の天守
 import * as T from 'three'
 import { clock, drum, lathe, lit, Parts, picture, pipe, slab, stuff, whenLoaded, wrap } from './look3d'
 import { ARENA, type Top } from './sim3'
+import type { StageName } from './stages'
 
-const CYAN = '#22d8ff'
-const PINK = '#ff2f9e'
-const GOLD = '#ffc02e'
-const NEON = [CYAN, PINK, GOLD]
-const HAZE = '#1a1238'
+interface Theme {
+  /** 床のふち、足場のふち、灯り */
+  neon: [string, string, string]
+  haze: string
+  fog: [number, number]
+  /** 空：地平、中ほど、天頂、雲 */
+  sky: [string, string, string, string]
+  /** 地平のネオンの照り返し */
+  glow: [string, string, string]
+  /** 空に足すもの（月、オーロラ） */
+  more: string
+  sun: string
+  over: string
+  under: string
+  wall: string
+  tile: string
+  floor: string
+}
+export const THEMES: Record<StageName, Theme> = {
+  dusk: {
+    neon: ['#22d8ff', '#ff2f9e', '#ffc02e'], haze: '#1a1238', fog: [1500, 7600],
+    sky: ['#1b0826', '#05040f', '#010106', '#21081f'], glow: ['#4d0a2b', '#05293d', '#3d1f05'], more: '',
+    sun: '#aebcff', over: '#7f8cff', under: '#8a2c74', wall: '#6d6a86', tile: '#8c8fa8', floor: '#b4b6cc',
+  },
+  lake: {
+    neon: ['#38ffc0', '#8f6bff', '#ffd98a'], haze: '#0a2036', fog: [1700, 8600],
+    sky: ['#0c2a40', '#04101f', '#01040c', '#0f2f45'], glow: ['#0b3a4d', '#1c1a55', '#08383a'],
+    more: `vec3 m = normalize(vec3(-.36,.34,.87)); float q = dot(d,m); vec3 f = normalize(cross(vec3(0.,1.,0.),m)); vec2 s = vec2(dot(d,f),dot(d,cross(m,f)))/.21; float r = length(s);
+if (q > 0.) { float crater = texture2D(noise,s*.23+.4).g*.65+texture2D(noise,s*.6).r*.35; float rift = smoothstep(.35,.7,texture2D(noise,s*.42+.1).b);
+float disc = smoothstep(1.,.975,r); c = mix(c, vec3(1.25,1.3,1.12)*(.42+crater*.75)*(1.-rift*.55)+vec3(.1,1.3,.95)*rift*.8, disc); c += vec3(.28,.46,.5)*exp(-max(0.,r-1.)*1.9)*(1.-disc)*.7;
+for (int i=0;i<2;i++) { float R = 1.28+float(i)*.26; float a = atan(s.y,s.x)+t*(float(i)*.05-.03); c += vec3(.1,1.1,.8)*smoothstep(.014,.0,abs(r-R))*step(.22,fract(a*(3.+float(i)*4.)/6.2832)); } }`,
+    sun: '#dcecff', over: '#7fb4d8', under: '#12605e', wall: '#5e7a8c', tile: '#6f93a0', floor: '#9fc0cc',
+  },
+  snow: {
+    neon: ['#ff8a2a', '#ff2f48', '#9fe8ff'], haze: '#22314c', fog: [1200, 7000],
+    sky: ['#2a3850', '#0f1830', '#050a1a', '#33415c'], glow: ['#4a2412', '#1c3a55', '#4a1420'],
+    more: `float a2 = atan(d.z,d.x); float w = texture2D(noise,vec2(a2*.35+t*.004,h*.12)).g; float band = smoothstep(.0,.12,h-.16-w*.22)*smoothstep(.5,.0,h-.2-w*.3);
+c += mix(vec3(.05,.75,.5), vec3(.55,.18,.9), smoothstep(.2,.55,h))*band*(.25+.75*pow(texture2D(noise,vec2(a2*1.9-t*.01,h*.05)).g,2.)*1.6)*.55;`,
+    sun: '#e6efff', over: '#a6bfe6', under: '#6a4a52', wall: '#7c8698', tile: '#7f8798', floor: '#a9b4c6',
+  },
+}
 let seed = 11
 const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
 const add = { transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide, fog: false } as const
@@ -41,7 +78,7 @@ function glyph(c: CanvasRenderingContext2D, n: number, x: number, y: number, siz
   }
 }
 /** 看板を8枚、1つの絵に並べる */
-const signs = () =>
+const signs = (NEON: string[]) =>
   canvas(1024, 512, (c) => {
     for (let i = 0; i < 8; i++) {
       const color = NEON[i % 3]
@@ -78,11 +115,15 @@ export class City {
   readonly tops: { o: T.Group; m: T.Material[]; x: number; y: number; z: number; half: number }[] = []
   /** 蒸気の吹き出し口 */
   readonly vents: T.Vector3[] = []
-  readonly haze = new T.Fog(HAZE, 1500, 7600)
+  readonly haze: T.Fog
+  readonly look: Theme
+  private neon: string[]
+  private snow?: T.Material
   private near = new T.Group() // 戦う場所。映り込みを撮るときは隠す
   private rain = new T.Group()
   private traffic: T.Group[] = []
-  private koi: T.Mesh<T.BufferGeometry, T.ShaderMaterial>
+  private holo: T.Object3D
+  private wings: T.Object3D[] = []
   private beams: T.Object3D[] = []
   private eye = { value: new T.Vector3() }
   private cube = new T.WebGLCubeRenderTarget(512, { type: T.HalfFloatType, generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter })
@@ -90,25 +131,36 @@ export class City {
   private mirror = { value: 1 }
   env?: T.Texture
 
-  constructor(tops: readonly Top[]) {
+  constructor(readonly stage: StageName, tops: readonly Top[]) {
+    seed = 11
+    this.look = THEMES[stage]
+    this.neon = this.look.neon
+    this.haze = new T.Fog(this.look.haze, ...this.look.fog)
     this.sky()
     this.town()
-    this.koi = this.fish()
+    if (stage === 'lake') this.water()
+    if (stage === 'snow') this.peaks()
+    this.holo = stage === 'dusk' ? this.fish() : stage === 'lake' ? this.lotus() : this.crane()
     this.arena()
     for (const p of tops) this.top(p)
     this.shower()
     this.root.add(this.near, this.rain)
+    // 立体映像などを、先に正しい場所へ置く。映り込みを撮るときに、中心をふさがない
+    this.tick(0, new T.Vector3())
   }
 
   private sky() {
+    const { sky, glow, more } = this.look
+    const rgb = (h: string) => `vec3(${new T.Color(h).toArray().map((v) => v.toFixed(4)).join(',')})`
     const dome = new T.Mesh(new T.SphereGeometry(9000, 32, 24), new T.ShaderMaterial({
       side: T.BackSide, depthWrite: false, fog: false, uniforms: { t: clock, noise: { value: picture('dirt') } },
       vertexShader: 'varying vec3 d; void main(){ d = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
       fragmentShader: `uniform float t; uniform sampler2D noise; varying vec3 d;
-void main(){ float h = d.y; vec3 c = mix(vec3(.105,.03,.15), vec3(.018,.014,.06), smoothstep(-.02,.34,h)); c = mix(c, vec3(.005,.006,.022), smoothstep(.3,.95,h));
-vec2 p = d.xz/(abs(h)+.24); float n = texture2D(noise,p*.05+t*.0012).g*.6+texture2D(noise,p*.13-t*.002).g*.4;
-c += (vec3(.13,.03,.13)*smoothstep(.42,0.,h)+vec3(.012,.02,.05))*smoothstep(.35,.85,n); float a = atan(d.z,d.x);
-c += (vec3(.3,.04,.17)*pow(max(0.,cos(a-.6)),3.) + vec3(.02,.16,.24)*pow(max(0.,cos(a-2.9)),3.) + vec3(.24,.12,.02)*pow(max(0.,cos(a-4.9)),4.))*exp(-abs(h)*7.); gl_FragColor = vec4(c,1.); }`,
+void main(){ float h = d.y; vec3 c = mix(${rgb(sky[0])}, ${rgb(sky[1])}, smoothstep(-.02,.34,h)); c = mix(c, ${rgb(sky[2])}, smoothstep(.3,.95,h));
+vec2 p = d.xz/(abs(h)+.24); float n = texture2D(noise,p*.05+t*.0012).g*.6+texture2D(noise,p*.13-t*.002).g*.4; float a = atan(d.z,d.x);
+c += (${rgb(glow[0])}*pow(max(0.,cos(a-.6)),3.) + ${rgb(glow[1])}*pow(max(0.,cos(a-2.9)),3.) + ${rgb(glow[2])}*pow(max(0.,cos(a-4.9)),4.))*4.*exp(-abs(h)*7.);
+${more}
+c += (${rgb(sky[3])}*6.*smoothstep(.42,0.,h)+vec3(.012,.02,.05))*smoothstep(.35,.85,n); gl_FragColor = vec4(c,1.); }`,
     }))
     dome.name = 'night'
     dome.renderOrder = -10
@@ -125,14 +177,17 @@ c += (vec3(.3,.04,.17)*pow(max(0.,cos(a-.6)),3.) + vec3(.02,.16,.24)*pow(max(0.,
 
   private town() {
     const p = new Parts()
-    const wall = stuff('wall', { tint: '#6d6a86' })
-    const wave = stuff('wave', { tint: '#7a7694' })
-    const tile = stuff('plate', { tint: '#8c8fa8', rough: 0.7 })
+    const { stage } = this
+    const NEON = this.neon
+    const wall = stuff('wall', { tint: this.look.wall })
+    const wave = stuff('wave', { tint: this.look.wall })
+    const tile = stuff('plate', { tint: this.look.tile, rough: 0.7 })
+    const white = this.white()
     const lines = NEON.map((c) => lit(c, 2.1))
     const glass = new T.MeshBasicMaterial({ map: windows(), transparent: true, alphaTest: 0.05, side: T.DoubleSide, color: new T.Color(1.5, 1.5, 1.5) })
     glass.map!.wrapS = glass.map!.wrapT = T.RepeatWrapping
     const panes: T.BufferGeometry[] = []
-    const board = signs()
+    const board = signs(NEON)
     const boards: T.BufferGeometry[][] = [[], []]
     const sign = (x: number, y: number, z: number, turn: number, h: number, which: number) => {
       const g = new T.PlaneGeometry(h * 0.25, h)
@@ -166,6 +221,7 @@ c += (vec3(.3,.04,.17)*pow(max(0.,cos(a-.6)),3.) + vec3(.02,.16,.24)*pow(max(0.,
         const high = size * (last ? 0.62 : 0.26)
         const eave = k * 1.16
         place(this.roof(eave, high), tile, 0, y - 4, 0)
+        if (stage === 'snow') place(this.roof(eave * 0.965, high * 0.98), white, 0, y + 9, 0)
         // 軒のネオン
         if (i % 2 === line % 2 || last)
           for (const s of [-1, 1]) {
@@ -177,19 +233,29 @@ c += (vec3(.3,.04,.17)*pow(max(0.,cos(a-.6)),3.) + vec3(.02,.16,.24)*pow(max(0.,
       place(drum(5, 9, size * 0.9, 8), tile, 0, y + size * 0.3, 0)
       place(wrap(new T.SphereGeometry(13, 10, 8)), lines[1], 0, y + size * 0.76, 0)
     }
-    // 近くの低い町並み
-    for (let i = 0; i < 46; i++) {
-      const size = 150 + random() * 150
-      tower(i * 2.399, 1750 + Math.sqrt(i / 46) * 1500, size, 1 + Math.floor(random() * 2), -1150, 330 + random() * 170)
+    if (stage === 'lake') {
+      // 半分しずんだ都。水の上に、まばらに立つ
+      for (let i = 0; i < 15; i++) {
+        const size = 170 + random() * 150
+        tower(i * 2.399 + 0.9, 2500 + Math.sqrt(i / 15) * 1500, size, 1 + Math.floor(random() * 3), -900, 300 + random() * 120)
+      }
+      for (let i = 0; i < 11; i++) tower((i / 11) * Math.PI * 2 + 0.35 + random() * 0.2, 4300 + random() * 2100, 300 + random() * 200, 4 + Math.floor(random() * 3), -950, 430 + random() * 220)
+    } else {
+      // 近くの低い町並み
+      for (let i = 0; i < 46; i++) {
+        const size = 150 + random() * 150
+        tower(i * 2.399, 1750 + Math.sqrt(i / 46) * 1500, size, 1 + Math.floor(random() * 2), -1150, 330 + random() * 170)
+      }
+      // 奥にそびえる高層の城
+      const n = stage === 'snow' ? 13 : 24
+      for (let i = 0; i < n; i++) tower((i / n) * Math.PI * 2 + random() * 0.14, 3700 + random() * (stage === 'snow' ? 900 : 2300), 300 + random() * 240, 4 + Math.floor(random() * 4), -1150, 440 + random() * 260)
+      tower(0.42, 2900, 520, 6, -1150, 540)
+      tower(3.6, 3000, 460, 5, -1150, 560)
     }
-    // 奥にそびえる高層の城
-    for (let i = 0; i < 24; i++) tower((i / 24) * Math.PI * 2 + random() * 0.14, 3700 + random() * 2300, 300 + random() * 240, 4 + Math.floor(random() * 4), -1150, 440 + random() * 260)
-    tower(0.42, 2900, 520, 6, -1150, 540)
-    tower(3.6, 3000, 460, 5, -1150, 560)
-    for (let i = 0; i < 26; i++) {
+    for (let i = 0; i < (stage === 'dusk' ? 26 : 12); i++) {
       const a = i * 2.399 + 0.5
-      const d = 1450 + random() * 1700
-      sign(Math.sin(a) * d, 40 + random() * 460, Math.cos(a) * d, a + Math.PI + (random() - 0.5) * 0.7, 300 + random() * 330, i % 8)
+      const d = (stage === 'lake' ? 2100 : 1450) + random() * 1700
+      sign(Math.sin(a) * d, (stage === 'lake' ? -260 : 40) + random() * 460, Math.cos(a) * d, a + Math.PI + (random() - 0.5) * 0.7, 300 + random() * 330, i % 8)
     }
     p.into(this.root, false)
     const merge = (list: T.BufferGeometry[], m: T.Material) => {
@@ -213,9 +279,11 @@ c += (vec3(.3,.04,.17)*pow(max(0.,cos(a-.6)),3.) + vec3(.02,.16,.24)*pow(max(0.,
     merge(boards[0], steady)
     merge(boards[1], faulty)
     // 下の、ぬれた道
-    const road = new T.Mesh(wrap(new T.CircleGeometry(7600, 48).rotateX(-Math.PI / 2), 700), stuff('road', { rough: 0.35, tint: '#b8b4d8' }))
-    road.position.y = -1150
-    this.root.add(road)
+    if (stage !== 'lake') {
+      const road = new T.Mesh(wrap(new T.CircleGeometry(7600, 48).rotateX(-Math.PI / 2), 700), stage === 'snow' ? white : stuff('road', { rough: 0.35, tint: '#b8b4d8' }))
+      road.position.y = -1150
+      this.root.add(road)
+    }
     // 飛び交う光。輪ごと回す
     for (let i = 0; i < 5; i++) {
       const g = new T.Group()
@@ -224,7 +292,7 @@ c += (vec3(.3,.04,.17)*pow(max(0.,cos(a-.6)),3.) + vec3(.02,.16,.24)*pow(max(0.,
       for (let k = 0; k < 9; k++) {
         const a = random() * 6.28
         const y = -160 + i * 190 + random() * 90
-        q.put(wrap(new T.BoxGeometry(70, 5, 7)), lit([CYAN, '#ffffff', PINK, GOLD, '#ff4a2a'][(i + k) % 5], 2.6), Math.sin(a) * r, y, Math.cos(a) * r, 0, a)
+        q.put(wrap(new T.BoxGeometry(70, 5, 7)), lit([NEON[0], '#ffffff', NEON[1], NEON[2], '#ff4a2a'][(i + k) % 5], 2.6), Math.sin(a) * r, y, Math.cos(a) * r, 0, a)
       }
       q.into(g, false)
       g.userData.speed = (i % 2 ? -1 : 1) * (0.05 + i * 0.012)
@@ -232,7 +300,7 @@ c += (vec3(.3,.04,.17)*pow(max(0.,cos(a-.6)),3.) + vec3(.02,.16,.24)*pow(max(0.,
       this.root.add(g)
     }
     // 空を照らす光の帯
-    for (const [a, d, c] of [[1.3, 3300, '#3b6cff'], [3.3, 3600, '#ff3fae'], [5.2, 3400, '#22d8ff']] as const) {
+    for (const [a, d, c] of [[1.3, 3300, stage === 'snow' ? '#ff9a4a' : '#3b6cff'], [3.3, 3600, NEON[1]], [5.2, 3400, NEON[0]]] as const) {
       const cone = new T.Mesh(new T.CylinderGeometry(420, 26, 5200, 20, 1, true).translate(0, 2600, 0), new T.ShaderMaterial({
         ...add, uniforms: { c: { value: new T.Color(c) } },
         vertexShader: 'varying vec2 u; varying float e; void main(){ u = uv; vec4 p = modelViewMatrix*vec4(position,1.); e = abs(dot(normalize(normalMatrix*normal), normalize(p.xyz))); gl_Position = projectionMatrix*p; }',
@@ -251,7 +319,7 @@ c += (vec3(.3,.04,.17)*pow(max(0.,cos(a-.6)),3.) + vec3(.02,.16,.24)*pow(max(0.,
     const ring = 14
     for (let i = 0; i <= n; i++) {
       const k = i / n
-      const r = Math.sin(Math.min(1, k * 1.25) ** 0.62 * Math.PI) * 0.9 + 0.13 * (1 - k)
+      const r = Math.max(0.17, Math.sin(Math.min(1, k * 1.12) ** 0.62 * Math.PI) * 0.9 + 0.13 * (1 - k))
       for (let j = 0; j <= ring; j++) {
         const a = (j / ring) * Math.PI * 2
         at.push((0.5 - k) * 1000, Math.sin(a) * r * 145, Math.cos(a) * r * 92)
@@ -281,20 +349,182 @@ c += (vec3(.3,.04,.17)*pow(max(0.,cos(a-.6)),3.) + vec3(.02,.16,.24)*pow(max(0.,
     g.computeVertexNormals()
     const fish = new T.Mesh(g, new T.ShaderMaterial({
       ...add, uniforms: { t: clock },
-      vertexShader: `uniform float t; varying vec2 u; varying float e, y; void main(){ u = uv; vec3 p = position; float k = .5-p.x/1000.; p.z += sin(k*5.-t*2.4)*110.*k*k; vec4 w = modelMatrix*vec4(p,1.); y = w.y; vec4 q = viewMatrix*w; e = 1.-abs(dot(normalize(normalMatrix*normal), normalize(q.xyz))); gl_Position = projectionMatrix*q; }`,
+      vertexShader: `uniform float t; varying vec2 u; varying float e, y; void main(){ u = uv; vec3 p = position; float k = .5-p.x/1000.; p.z += sin(k*5.-t*2.4)*110.*k*k; vec4 w = modelMatrix*vec4(p,1.); y = w.y; vec4 q = viewMatrix*w; vec3 n = normalMatrix*normal; e = length(n) > .001 ? clamp(1.-abs(dot(normalize(n), normalize(q.xyz))),0.,1.) : 0.; gl_Position = projectionMatrix*q; }`,
       fragmentShader: `uniform float t; varying vec2 u; varying float e, y; ${HASH}
 void main(){ float line = .45+.55*step(.45,fract(y*.055-t*1.4)); vec2 s = vec2(u.x*34., u.y*14.+step(1.,mod(u.x*34.,2.))*.5); float scale = smoothstep(.34,.5,length(fract(s)-.5));
 float patch_ = smoothstep(.1,.3,sin(u.x*17.+1.)*sin(u.y*12.6)); vec3 c = mix(vec3(.05,.75,1.), vec3(1.,.12,.45), patch_); float jump = step(.985,hash(vec2(floor(t*9.),floor(y*.03))));
-gl_FragColor = vec4(c*(.1+pow(e,1.6)*1.25+scale*.28)*line*(1.+jump*2.)*.95,1.); }`,
+gl_FragColor = vec4(c*(.1+pow(clamp(e,0.,1.),1.6)*1.25+scale*.28)*line*(1.+jump*2.)*.95,1.); }`,
     }))
     fish.frustumCulled = false
     this.root.add(fish)
     return fish
   }
 
+  /** 雪。うっすら青く、細かく光る */
+  private white() {
+    const m = stuff('wall', { tint: '#dfe9f8', metal: 0, rough: 0.95, normal: 1 })
+    const before = m.onBeforeCompile
+    m.onBeforeCompile = (s, gl) => {
+      before.call(m, s, gl)
+      s.fragmentShader = s.fragmentShader.replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\ndiffuseColor.rgb = mix(vec3(.5,.58,.72), vec3(.86,.92,1.), smoothstep(.1,.8,diffuseColor.g+dirt.g*.4));')
+    }
+    m.customProgramCacheKey = () => 'white'
+    return m
+  }
+
+  /** 立体映像の材質。走査線と、ときどきの乱れ */
+  private light(a: string, b: string, power = 1) {
+    return new T.ShaderMaterial({
+      ...add, uniforms: { t: clock, a: { value: new T.Color(a) }, b: { value: new T.Color(b) }, power: { value: power } },
+      vertexShader: 'varying vec2 u; varying float e, y; void main(){ u = uv; vec4 w = modelMatrix*vec4(position,1.); y = w.y; vec4 q = viewMatrix*w; vec3 n = normalMatrix*normal; e = length(n) > .001 ? 1.-abs(dot(normalize(n), normalize(q.xyz))) : 0.; gl_Position = projectionMatrix*q; }',
+      fragmentShader: `uniform float t, power; uniform vec3 a, b; varying vec2 u; varying float e, y; ${HASH}
+void main(){ float line = .5+.5*step(.45,fract(y*.05-t*1.4)); float rib = smoothstep(.42,.5,abs(fract(u.x*7.)-.5)); float jump = step(.985,hash(vec2(floor(t*9.),floor(y*.03))));
+gl_FragColor = vec4(mix(a,b,clamp(u.y,0.,1.))*(.1+pow(clamp(e,0.,1.),1.6)*.9+rib*.3+smoothstep(.9,1.,u.y)*.7)*line*(1.+jump*2.)*power,1.); }`,
+    })
+  }
+
+  /** 湖の上に咲く、立体映像の大きな蓮 */
+  private lotus() {
+    const o = new T.Group()
+    const m = this.light('#1fd8b0', '#c79bff', 0.85)
+    for (const [n, long, wide, lean] of [[10, 620, 210, 0.95], [9, 560, 190, 0.62], [7, 470, 160, 0.3]]) {
+      const g = new T.PlaneGeometry(1, 1, 6, 12)
+      const p = g.attributes.position
+      for (let i = 0; i < p.count; i++) {
+        const [u, k] = [p.getX(i) * 2, p.getY(i) + 0.5]
+        const w = Math.sin(Math.min(1, k * 1.02) ** 0.72 * Math.PI) ** 0.8 * wide
+        p.setXYZ(i, u * w * 0.5, k * long, -(u * u) * w * 0.3 + k * k * long * 0.16)
+      }
+      g.computeVertexNormals()
+      for (let i = 0; i < n; i++) {
+        const petal = new T.Mesh(g, m)
+        petal.rotation.order = 'YXZ'
+        petal.rotation.y = (i / n) * Math.PI * 2 + lean
+        petal.userData.lean = lean
+        this.wings.push(petal)
+        o.add(petal)
+      }
+    }
+    this.root.add(o)
+    return o
+  }
+
+  /** 雪の空を舞う、立体映像の鶴 */
+  private crane() {
+    const o = new T.Group()
+    const [ice, red] = [this.light('#5fd0ff', '#ffffff', 0.9), this.light('#ff3a4a', '#ffb0a0', 1.4)]
+    const tube = (points: number[][], r: number, m: T.Material) => {
+      const g = new T.TubeGeometry(new T.CatmullRomCurve3(points.map(([x, y]) => new T.Vector3(x, y, 0))), 26, 1, 10)
+      const p = g.attributes.position
+      const path = (g.parameters.path as T.Curve<T.Vector3>)
+      const v = new T.Vector3()
+      for (let i = 0; i < p.count; i++) {
+        const k = Math.floor(i / 11) / 26
+        path.getPointAt(k, v)
+        const s = r * (0.16 + Math.sin(Math.PI * k ** 1.5) ** 1.2)
+        p.setXYZ(i, v.x + (p.getX(i) - v.x) * s, v.y + (p.getY(i) - v.y) * s, v.z + (p.getZ(i) - v.z) * s)
+      }
+      g.computeVertexNormals()
+      o.add(new T.Mesh(g, m))
+    }
+    tube([[560, 60], [430, 40], [300, -16], [120, 0], [-120, 8], [-330, 40]], 74, ice)
+    const top = new T.Mesh(new T.SphereGeometry(26, 12, 10), red)
+    top.position.set(520, 66, 0)
+    const bill = new T.Mesh(new T.ConeGeometry(12, 130, 6).rotateZ(-Math.PI / 2), red)
+    bill.position.set(620, 58, 0)
+    o.add(top, bill)
+    for (const z of [-14, 14]) {
+      const leg = new T.Mesh(new T.CylinderGeometry(4, 4, 340, 6).rotateZ(Math.PI / 2), red)
+      leg.position.set(-470, 20, z)
+      o.add(leg)
+    }
+    for (const side of [-1, 1]) {
+      const wing = new T.Group()
+      for (let i = 0; i < 9; i++) {
+        const long = 560 - Math.abs(i - 2.4) * 36
+        const g = new T.PlaneGeometry(64, long, 2, 6).translate(0, long / 2, 0).rotateX(Math.PI / 2)
+        const f = new T.Mesh(g, i > 5 ? red : ice)
+        f.rotation.y = (i - 2) * 0.17
+        f.position.set(90 - i * 26, i * 1.5, 0)
+        wing.add(f)
+      }
+      wing.scale.z = side
+      wing.userData.side = side
+      this.wings.push(wing)
+      o.add(wing)
+    }
+    this.root.add(o)
+    return o
+  }
+
+  /** 月を映す、黒い湖。光る鳥居の列と、灯籠の小舟 */
+  private water() {
+    const NEON = this.neon
+    const m = new T.ShaderMaterial({
+      fog: false, uniforms: { t: clock, noise: { value: picture('dirt') }, city: { value: this.cube.texture }, mirror: this.mirror, haze: { value: new T.Color(this.look.haze) } },
+      vertexShader: 'varying vec3 w; void main(){ vec4 p = modelMatrix*vec4(position,1.); w = p.xyz; gl_Position = projectionMatrix*viewMatrix*p; }',
+      fragmentShader: `uniform float t, mirror; uniform sampler2D noise; uniform samplerCube city; uniform vec3 haze; varying vec3 w;
+float high(vec2 p){ return texture2D(noise,p*.00042+t*.006).g*.6+texture2D(noise,p.yx*.0011-t*.009).g*.4; }
+void main(){ vec3 ray = normalize(w-cameraPosition); float d = length(w-cameraPosition); float e = 14.; float h = high(w.xz); vec2 g = vec2(high(w.xz+vec2(e,0.))-h, high(w.xz+vec2(0.,e))-h)*1.5*exp(-d/5200.);
+vec3 n = normalize(vec3(-g.x,1.,-g.y)); vec3 r = reflect(ray,n); r.y = abs(r.y)+.015; vec3 c = vec3(.006,.022,.034);
+float f = .06+.94*pow(1.-clamp(-dot(ray,n),0.,1.),3.); c += min(textureCube(city,r).rgb,vec3(2.6))*f*mirror+vec3(.02,.09,.1)*f*(1.-mirror); gl_FragColor = vec4(mix(c, haze, smoothstep(3200.,8200.,d)*.85),1.); }`,
+    })
+    const lake = new T.Mesh(new T.CircleGeometry(8800, 64).rotateX(-Math.PI / 2), m)
+    lake.position.y = -760
+    this.near.add(lake)
+    const p = new Parts()
+    const post = stuff('steel', { tint: '#8fa4b4' })
+    // 鳥居の列が、月へ向かってのびる
+    for (let i = 0; i < 9; i++) {
+      const a = -0.39
+      const d = 1700 + i * 520
+      const [x, z] = [Math.sin(a) * d, Math.cos(a) * d]
+      const k = 1.5
+      const at = (g: T.BufferGeometry, m: T.Material, dx: number, y: number) => p.put(g, m, x + Math.cos(a) * dx * k, -760 + y * k, z - Math.sin(a) * dx * k, 0, a, 0, k)
+      for (const s of [-1, 1]) at(drum(17, 21, 400, 10), post, s * 150, 190)
+      for (const s of [-1, 1]) at(wrap(new T.CylinderGeometry(5, 5, 330, 8)), lit(NEON[i % 2], 2), s * 128, 170)
+      at(slab(430, 30, 46, 1, 200), post, 0, 398)
+      at(wrap(new T.BoxGeometry(440, 8, 50)), lit(NEON[i % 2], 2.2), 0, 378)
+      at(slab(340, 20, 30, 1, 200), post, 0, 318)
+    }
+    // 灯籠の小舟
+    for (let i = 0; i < 40; i++) {
+      const a = i * 2.399
+      const d = 1150 + Math.sqrt(i / 40) * 2900
+      p.put(slab(46, 12, 46, 0.7, 200), post, Math.sin(a) * d, -752, Math.cos(a) * d, 0, a)
+      p.put(wrap(new T.CylinderGeometry(17, 15, 44, 8)), lit(i % 4 ? '#ffb45a' : NEON[0], 1.9), Math.sin(a) * d, -724, Math.cos(a) * d)
+    }
+    p.into(this.root, false)
+  }
+
+  /** 町を囲む、雪の峰 */
+  private peaks() {
+    const p = new Parts()
+    const [rock, white] = [stuff('wall', { tint: '#56627a' }), this.white()]
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * Math.PI * 2 + random() * 0.2
+      const d = 6300 + random() * 900
+      const [r, h] = [1100 + random() * 600, 1700 + random() * 1900]
+      for (const [m, k, up] of [[rock, 1, 0], [white, 0.6, 0.42]] as const) {
+        const g = new T.ConeGeometry(r * k * 1.02, h * k, 11, 5)
+        const at = g.attributes.position
+        for (let n = 0; n < at.count; n++) {
+          const [x, y, z] = [at.getX(n), at.getY(n), at.getZ(n)]
+          const q = 1 + Math.sin(Math.atan2(z, x) * 5 + i) * 0.16 + Math.sin(Math.atan2(z, x) * 11 + y * 0.004) * 0.09
+          at.setXYZ(n, x * q, y, z * q)
+        }
+        const flat = g.toNonIndexed()
+        flat.computeVertexNormals()
+        p.put(wrap(flat, 900), m, Math.sin(a) * d, -1150 + h * (up + k / 2), Math.cos(a) * d, 0, a)
+      }
+    }
+    p.into(this.root, false)
+  }
+
   /** ぬれた屋上。水たまりには、撮っておいた街を映す */
   private floor() {
-    const m = stuff('plate', { tint: '#b4b6cc', rough: 0.62, metal: 0.9, normal: 2 })
+    const { stage } = this
+    const m = stuff('plate', { tint: this.look.floor, rough: 0.62, metal: 0.9, normal: 2 })
     const before = m.onBeforeCompile
     m.onBeforeCompile = (s, gl) => {
       before.call(m, s, gl)
@@ -305,21 +535,23 @@ gl_FragColor = vec4(c*(.1+pow(e,1.6)*1.25+scale*.28)*line*(1.+jump*2.)*.95,1.); 
 vec2 ripple(vec2 p){ vec2 c = floor(p); float h = hash(c), k = fract(t*1.25+h); vec2 f = fract(p)-.5-(vec2(hash(c+3.),hash(c+9.))-.5)*.4; float d = length(f), r = k*.46; return f/max(d,.01)*sin((d-r)*52.)*smoothstep(.085,.0,abs(d-r))*(1.-k); }
 void main() {`)
         .replace('float grime =', `float deep = texture2D(dirtMap, vAt.xz/1500.+.13).g*.62+texture2D(dirtMap, vAt.zx/610.).g*.38+(.5-texture2D(roughnessMap, vMapUv).r)*.3;
-float pool = smoothstep(.36,.47,deep);
+float pool = ${stage === 'lake' ? 'smoothstep(.27,.36,deep)' : 'smoothstep(.36,.47,deep)'};${stage === 'snow' ? '\nfloat drift = texture2D(dirtMap, vAt.xz/1500.+.41).g*.55+texture2D(dirtMap, vAt.zx/520.+.2).g*.45; vec2 rim2 = abs(vAt.xz)/' + ARENA.toFixed(1) + '; float snow = smoothstep(.42,.72,drift+smoothstep(.72,1.,max(rim2.x,rim2.y))*.26); pool = smoothstep(.3,.42,deep)*(1.-snow);' : ''}
 float grime =`)
-        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\ndiffuseColor.rgb *= 1.-pool*.72;')
-        .replace('metalnessFactor = mix(metalnessFactor, 1., worn);', 'metalnessFactor *= 1.-pool; roughnessFactor = mix(roughnessFactor, .07, pool);')
-        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nvec2 wave = (ripple(vAt.xz/46.)+ripple(vAt.zx/31.+7.))*.16;\nnormal = normalize(mix(normal, normalize((viewMatrix*vec4(wave.x,1.,wave.y,0.)).xyz), pool));')
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\ndiffuseColor.rgb *= 1.-pool*.72;${stage === 'snow' ? ' diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(.16,.21,.32), vec3(.42,.5,.64), smoothstep(.45,.85,drift)), snow);' : ''}`)
+        .replace('metalnessFactor = mix(metalnessFactor, 1., worn);', `metalnessFactor *= 1.-pool; roughnessFactor = mix(roughnessFactor, .07, pool);${stage === 'snow' ? ' metalnessFactor *= 1.-snow; roughnessFactor = mix(roughnessFactor, .92, snow);' : ''}`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nvec2 wave = ${stage === 'dusk' ? '(ripple(vAt.xz/46.)+ripple(vAt.zx/31.+7.))*.16' : stage === 'lake' ? '(vec2(texture2D(dirtMap,vAt.xz/420.+t*.02).g, texture2D(dirtMap,vAt.zx/390.-t*.017).g)-.45)*.1' : '(vec2(texture2D(dirtMap,vAt.xz/200.).r, texture2D(dirtMap,vAt.zx/200.).r)-.4)*.07'};\nnormal = normalize(mix(normal, normalize((viewMatrix*vec4(wave.x,1.,wave.y,0.)).xyz), pool));`)
         .replace('float side = pow', `vec3 up = normalize(vec3(wave.x,1.,wave.y)); vec3 ray = normalize(vAt-cameraPosition); vec3 back = reflect(ray, up); back.y = abs(back.y);
 float far = 3000.; vec3 o = vec3(vAt.x,0.,vAt.z)/far; float b = dot(o,back); vec3 hit = o+back*(-b+sqrt(max(0.,b*b-dot(o,o)+1.)));
-float face = .1+.9*pow(1.-saturate(-dot(ray,up)),2.2); outgoingLight += min(textureCube(city, hit).rgb, vec3(2.4))*pool*face*mirror*1.15;
+float face = .1+.9*pow(1.-saturate(-dot(ray,up)),2.2); outgoingLight += min(textureCube(city, hit).rgb, vec3(${stage === 'dusk' ? '2.4' : stage === 'lake' ? '.5' : '1.05'}))*pool*face*mirror*1.15;
 float side = pow`)
     }
-    m.customProgramCacheKey = () => 'floor'
+    m.customProgramCacheKey = () => `floor${stage}`
     return m
   }
 
   private arena() {
+    const [CYAN, PINK, GOLD] = this.neon
+    const NEON = this.neon
     const p = new Parts()
     const wide = ARENA * 2
     const plate = stuff('plate', { tint: '#787c94', rough: 0.7 })
@@ -346,6 +578,7 @@ float side = pow`)
       p.put(wrap(new T.BoxGeometry(wide + 8, 5, 7)), edge, s * ARENA, 3, c * ARENA, 0, a)
       // 瓦：ぬれた黒い金属
       for (let k = -20; k <= 20; k++) p.put(drum(14, 14, 66, 10), plate, s * (ARENA + 8) + c * k * 41, -58, c * (ARENA + 8) - s * k * 41, Math.PI / 2, 0, -a)
+      if (this.stage === 'snow') for (let k = -9; k <= 9; k++) p.put(wrap(new T.SphereGeometry(1, 9, 7), 0.4), this.snow ??= this.white(), s * (ARENA + 24) + c * k * 92, -34, c * (ARENA + 24) - s * k * 92, 0, a, 0, [62, 20 + ((k * k * 7) % 5) * 3, 26])
       // かどの灯り
       const d = ARENA - 24
       const [x, z] = [i < 2 ? d : -d, i % 2 ? d : -d]
@@ -388,7 +621,7 @@ float side = pow`)
     const q = new Parts()
     const plate = stuff('plate', { tint: '#c0c2d6', rough: 0.55, wear: true, normal: 2 })
     const steel = stuff('steel', { tint: '#b4b6c8', wear: true })
-    const glow = lit(PINK, 2)
+    const glow = lit(this.neon[1], 2.2)
     const h = p.half
     q.put(slab(h * 2, 18, h * 2, 1, 260), plate, 0, -9)
     for (const s of [-1, 1]) {
@@ -401,6 +634,7 @@ float side = pow`)
         q.put(drum(9, 9, 9, 12), steel, s * (h - 14), p.y * 0.45, z * (h - 14))
       }
     }
+    if (this.stage === 'snow') q.put(wrap(new T.SphereGeometry(1, 14, 8), 0.4), (this.snow ??= this.white()), h * 0.2, -1, -h * 0.25, 0, 0.4, 0, [h * 0.6, 5, h * 0.46])
     q.into(o)
     o.position.set(p.x, -p.y, p.z)
     this.near.add(o)
@@ -428,6 +662,7 @@ vec3 p = mod(position*box+v*t-eye, box)-box*.5; float d = length(p); p += eye - 
       fragmentShader: 'varying float a; void main(){ gl_FragColor = vec4(vec3(.42,.56,.86)*a*.5,1.); }',
     }))
     drops.frustumCulled = false
+    if (this.stage !== 'dusk') this.rain.add(this.flakes())
     // 床ではねる水
     const ring = new T.InstancedBufferGeometry()
     const plane = new T.PlaneGeometry(2, 2).rotateX(-Math.PI / 2)
@@ -443,12 +678,12 @@ void main(){ u = uv*2.-1.; float s = t*2.1+id*17.; k = fract(s); float c = floor
       fragmentShader: 'varying vec2 u; varying float k; void main(){ float d = length(u); gl_FragColor = vec4(vec3(.5,.68,1.)*smoothstep(.2,.0,abs(d-.8))*(1.-k)*.42,1.); }',
     }))
     splash.frustumCulled = false
-    this.rain.add(drops, splash)
+    if (this.stage === 'dusk') this.rain.add(drops, splash)
     // 街の底にたまる霧
     const mist = new T.Group()
     for (let i = 0; i < 12; i++) {
       const o = new T.Mesh(new T.PlaneGeometry(2600, 620), new T.ShaderMaterial({
-        ...add, uniforms: { t: clock, noise: { value: picture('dirt') }, c: { value: new T.Color(['#3a1f6a', '#143a5c', '#5a1a4e'][i % 3]) }, s: { value: i * 0.37 } },
+        ...add, uniforms: { t: clock, noise: { value: picture('dirt') }, c: { value: new T.Color({ dusk: ['#3a1f6a', '#143a5c', '#5a1a4e'], lake: ['#1a5a6a', '#1c3a6c', '#1f6a5c'], snow: ['#4a5a7c', '#5c5468', '#3c5a78'] }[this.stage][i % 3]) }, s: { value: i * 0.37 } },
         vertexShader: 'varying vec2 u; void main(){ u = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
         fragmentShader: `uniform sampler2D noise; uniform vec3 c; uniform float t, s; varying vec2 u; void main(){ float n = texture2D(noise, vec2(u.x*.22+s+t*.004, u.y*.09)).g*.6+texture2D(noise, vec2(u.x*.09-t*.003+s, u.y*.05+.4)).g*.4;
 float a = smoothstep(0.,.35,u.y)*smoothstep(1.,.35,u.y)*smoothstep(0.,.25,u.x)*smoothstep(1.,.75,u.x); gl_FragColor = vec4(c*a*smoothstep(.15,.8,n)*.62,1.); }`,
@@ -461,6 +696,23 @@ float a = smoothstep(0.,.35,u.y)*smoothstep(1.,.35,u.y)*smoothstep(0.,.25,u.x)*s
     }
     mist.name = 'mist'
     this.root.add(mist)
+  }
+
+  /** 湖の蛍、または雪。柔らかい点 */
+  private flakes() {
+    const snow = this.stage === 'snow'
+    const n = snow ? 1300 : 170
+    const g = new T.BufferGeometry()
+    g.setAttribute('position', new T.Float32BufferAttribute(Array.from({ length: n * 3 }, random), 3))
+    const dots = new T.Points(g, new T.ShaderMaterial({
+      ...add, blending: snow ? T.NormalBlending : T.AdditiveBlending, uniforms: { t: clock, eye: this.eye },
+      vertexShader: `uniform float t; uniform vec3 eye; varying float a; void main(){ vec3 box = vec3(1700.,1000.,1700.); vec3 s = position; vec3 v = ${snow ? 'vec3(60.+s.y*50.,-95.-s.x*70.,30.)' : 'vec3(6.,4.,-5.)'};
+vec3 p = s*box+v*t+vec3(sin(t*(.6+s.z)+s.x*40.),${snow ? '0.' : 'sin(t*.7+s.z*30.)'},cos(t*(.5+s.y)+s.z*40.))*${snow ? '22.' : '46.'}; p = mod(p-eye,box)-box*.5; float d = length(p); a = smoothstep(980.,420.,d)*smoothstep(60.,190.,d)*${snow ? '.85' : '(.35+.65*pow(abs(sin(t*(.8+s.x)+s.y*20.)),3.))'};
+vec4 q = viewMatrix*vec4(p+eye,1.); gl_Position = projectionMatrix*q; gl_PointSize = projectionMatrix[1][1]*${snow ? '(1900.+s.x*1900.)' : '3600.'}/-q.z; }`,
+      fragmentShader: `varying float a; void main(){ float d = length(gl_PointCoord-.5)*2.; float k = smoothstep(1.,${snow ? '.1' : '.0'},d); gl_FragColor = ${snow ? 'vec4(vec3(.8,.88,1.),k*a)' : 'vec4(vec3(.7,2.4,.9)*k*k*a,1.)'}; }`,
+    }))
+    dots.frustumCulled = false
+    return dots
   }
 
   /** 街を一度だけ撮り、金属と水たまりに映す */
@@ -494,8 +746,28 @@ float a = smoothstep(0.,.35,u.y)*smoothstep(1.,.35,u.y)*smoothstep(0.,.25,u.x)*s
     this.eye.value.copy(eye)
     for (const g of this.traffic) g.rotation.y = seconds * g.userData.speed
     const a = seconds * 0.075
-    this.koi.position.set(Math.sin(a) * 1900, 620 + Math.sin(seconds * 0.4) * 60, Math.cos(a) * 1900)
-    this.koi.rotation.y = a
+    const o = this.holo
+    if (this.stage === 'lake') {
+      o.position.set(1500, -700, 1900)
+      o.rotation.y = seconds * 0.06
+      const open = 0.75 + Math.sin(seconds * 0.35) * 0.25
+      for (const p of this.wings) p.rotation.x = p.userData.lean * open
+    } else {
+      o.position.set(Math.sin(a) * 1900, (this.stage === 'snow' ? 760 : 620) + Math.sin(seconds * 0.4) * 60, Math.cos(a) * 1900)
+      o.rotation.y = a
+      for (const w of this.wings) w.rotation.x = w.userData.side * (-0.2 - Math.sin(seconds * 1.5) * 0.42)
+    }
     this.beams.forEach((o, i) => o.rotation.set(Math.sin(seconds * 0.21 + i * 2) * 0.42, 0, Math.cos(seconds * 0.17 + i * 1.7) * 0.42))
+  }
+
+  dispose() {
+    this.root.removeFromParent()
+    this.root.traverse((o) => {
+      const m = o as T.Mesh
+      m.geometry?.dispose()
+      for (const each of [m.material].flat()) (each as T.Material | undefined)?.dispose()
+    })
+    this.cube.dispose()
+    this.env?.dispose()
   }
 }

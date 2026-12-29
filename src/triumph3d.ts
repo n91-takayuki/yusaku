@@ -1,9 +1,11 @@
 // 3D の決着のあと：勝者の登場 → 見上げる決め → 「勝利」の文字。負けたときは、雨の中に武器が落ちる
 import * as T from 'three'
-import { Guren3D, odachi } from './guren3d'
+import { armOf, machine } from './cast3d'
 import { KINDS, type KindName } from './kinds'
-import { Warrior3D, toon, weapon3d } from './model3d'
+import { clock, picture, stuff, wrap } from './look3d'
+import type { Machine } from './rig3d'
 import { BAR, SHOW } from './show'
+import { swirl } from './shots3d'
 import type { Pose, Skin } from './warriors'
 
 const N = 420
@@ -14,15 +16,29 @@ const rnd = (i: number, k = 1) => (((Math.sin(i * 12.9898 * k + k * 4.1) * 43758
 /** 技を決めた瞬間（登場が始まってからの時間） */
 const PEAK: Record<KindName, number> = { guren: 78, gougan: 42, shigure: 72, hayate: 84, yugen: 74 }
 /** 決めの武器の角度。顔と「利」の字をふさがない向き（剛巌は肩にかつぎ、幽玄は鎌を前へ下げる） */
-const HOLD: Record<KindName, number> = { guren: -41, gougan: -142, shigure: 48, hayate: -30, yugen: 34 }
+const HOLD: Record<KindName, number> = { guren: -41, gougan: -142, shigure: 48, hayate: 62, yugen: 34 }
 /** 体の向き。武器が顔の前を通らないように、少し横を向く */
 const TURN: Record<KindName, number> = { guren: 0.95, gougan: 0.75, shigure: 0.85, hayate: 0.7, yugen: 0.8 }
+
+/** 炎や灯籠の、柔らかい光の粒。置いた形の長さと向きのまま、いつもこちらを向く */
+const soft = (flame: boolean) =>
+  new T.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: T.CustomBlending, blendEquation: T.AddEquation, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor,
+    uniforms: { t: clock, noise: { value: picture('dirt') } },
+    vertexShader: `varying vec2 u; varying vec3 c; varying float id; void main(){ u = position.xy; c = instanceColor; id = fract(float(gl_InstanceID)*.618);
+mat4 m = modelViewMatrix*instanceMatrix; vec4 p = m*vec4(0.,0.,0.,1.); vec2 up = m[1].xy; float wide = length(instanceMatrix[0].xyz), high = length(instanceMatrix[1].xyz); up = length(up) > .001 ? normalize(up) : vec2(0.,1.);
+p.xy += (vec2(up.y,-up.x)*u.x*wide + up*u.y*high)*${flame ? '1.9' : '1.5'}; gl_Position = projectionMatrix*p; }`,
+    fragmentShader: `uniform float t; uniform sampler2D noise; varying vec2 u; varying vec3 c; varying float id;
+void main(){ float d = length(u); ${flame
+  ? 'float n = texture2D(noise, u*.2+vec2(id*7., id*3.-t*.9)).g; float a = smoothstep(1.,.05,d+(n-.5)*1.3+max(0.,u.y)*.25); gl_FragColor = vec4(c*a*(.4+a*.95)+vec3(.8,.4,.1)*a*a*a*.45, a*.4);'
+  : 'vec2 q = abs(u)*vec2(1.5,1.15); float body = smoothstep(.8,.62,max(q.x,length(q)*.86)); float rib = .72+.28*step(.35,fract(u.y*4.)); gl_FragColor = vec4(c*(body*rib*1.7+exp(-d*d*5.)*.5), body*.8);'} }`,
+  })
 
 export class Triumph {
   readonly scene = new T.Scene()
   readonly camera = new T.PerspectiveCamera(34, 1, 4, 6000)
-  private hero?: Warrior3D | Guren3D
-  private bits: T.InstancedMesh
+  private hero?: Machine
+  private bits: T.InstancedMesh<T.BufferGeometry, T.Material>
   private props = new T.Group()
   private words: T.Mesh<T.PlaneGeometry, T.MeshBasicMaterial>[] = []
   private back = new T.Mesh(new T.PlaneGeometry(1, 1), new T.ShaderMaterial({
@@ -34,7 +50,7 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
 #include <colorspace_fragment>
 }`,
   }))
-  private rim = new T.DirectionalLight('#fff', 4)
+  private rim = new T.DirectionalLight('#fff', 5)
   private key = new T.DirectionalLight('#fff3e0', 2.3)
   private lamp = new T.PointLight('#fff', 0, 900, 0.4)
   private kind: KindName = 'guren'
@@ -50,23 +66,22 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
   private now = 0
 
   constructor() {
-    this.bits = new T.InstancedMesh(new T.BoxGeometry(1, 1, 1), new T.MeshBasicMaterial(), N)
+    this.bits = new T.InstancedMesh<T.BufferGeometry, T.Material>(new T.BoxGeometry(1, 1, 1), new T.MeshBasicMaterial(), N)
     this.bits.frustumCulled = false
-    const floor = new T.Mesh(new T.CircleGeometry(1500, 48), new T.MeshToonMaterial({ color: '#171226' }))
-    floor.rotation.x = -Math.PI / 2
+    const floor = new T.Mesh(wrap(new T.CircleGeometry(1500, 48).rotateX(-Math.PI / 2), 260), stuff('plate', { tint: '#5d5f78', rough: 0.45, normal: 1.6 }))
     floor.receiveShadow = true
     this.back.position.z = -900
     this.back.scale.set(5200, 3400, 1)
     this.back.renderOrder = -5
     this.rim.position.set(-160, 190, -240)
     this.key.position.set(210, 260, 330)
-    this.scene.add(this.back, floor, this.bits, this.props, this.rim, this.rim.target, this.key, new T.HemisphereLight('#b9b4ff', '#201830', 0.75), this.lamp)
+    this.scene.add(this.back, floor, this.bits, this.props, this.rim, this.rim.target, this.key, new T.HemisphereLight('#b9b4ff', '#201830', 0.9), this.lamp)
   }
 
-  /** env があれば、紅蓮は新しい姿で出る。env は金属に映す景色 */
+  /** env は、金属に映す舞台の景色 */
   open(kind: KindName, skin: Skin, lost: boolean, env?: T.Texture) {
     this.scene.environment = env ?? null
-    const fresh = !!env && kind === 'guren'
+    this.scene.environmentIntensity = 0.9
     this.hero?.root.removeFromParent()
     this.hero?.dispose()
     this.hero = undefined
@@ -85,37 +100,37 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
     this.words = []
     Object.assign(this, { kind, skin, lost, last: -1, shake: 0 })
     this.bits.geometry.dispose()
-    this.bits.geometry = lost || kind === 'shigure' ? new T.BoxGeometry(1, 1, 1) : kind === 'guren' ? new T.ConeGeometry(0.6, 2, 6) : kind === 'gougan' ? new T.DodecahedronGeometry(1, 0) : kind === 'hayate' ? new T.BoxGeometry(1, 1, 1) : new T.SphereGeometry(1, 10, 8)
+    const sprite = !lost && (kind === 'guren' || kind === 'yugen')
+    this.bits.geometry = sprite ? new T.PlaneGeometry(2, 2) : !lost && kind === 'gougan' ? wrap(new T.DodecahedronGeometry(1, 0), 3) : new T.BoxGeometry(1, 1, 1)
+    this.bits.material.dispose()
+    this.bits.material = sprite ? soft(kind === 'guren') : !lost && kind === 'gougan' ? new T.MeshStandardMaterial({ map: picture('wall_c'), roughness: 0.92 }) : new T.MeshBasicMaterial({ color: new T.Color(1, 1, 1).multiplyScalar(lost ? 1.1 : 1.6) })
     ;(this.back.material.uniforms.color.value as T.Color).set(lost ? '#22364e' : kind === 'gougan' ? '#b0711c' : skin.glow)
     this.rim.color.set(lost ? '#7fa6d8' : skin.glow)
     this.lamp.color.set(skin.glow)
     if (lost) {
       this.fallen = new T.Group()
-      const w = fresh ? odachi(skin) : weapon3d(kind, skin).group
-      this.fallen.add(w)
+      this.fallen.add(armOf(kind, skin).group)
       this.scene.add(this.fallen)
       return
     }
-    this.hero = fresh ? new Guren3D(skin) : new Warrior3D(kind, skin)
+    this.hero = machine(kind, skin)
     this.scene.add(this.hero.root)
     this.hero.root.scale.setScalar(KINDS[kind].body.height / 88)
     this.hero.set({ time: 0, weapon: HOLD[kind] })
     // 幽玄は宙に浮いているぶんも見込む
     this.tall = this.hero.tall + (kind === 'yugen' ? 12 : 0)
-    if (kind === 'shigure') {
-      // 大きく開く傘
-      const g = new T.Group()
-      const cloth = new T.Mesh(new T.ConeGeometry(74, 30, 16, 1, true), toon(skin.main, 0.12))
-      const line = new T.Mesh(new T.ConeGeometry(75, 30, 16, 1, true), new T.MeshBasicMaterial({ color: skin.glow, wireframe: true }))
-      const pole = new T.Mesh(new T.CylinderGeometry(1.8, 1.8, 96, 6), toon(skin.gold))
-      pole.position.y = -40
-      g.add(cloth, line, pole)
-      g.name = 'umbrella'
-      this.props.add(g)
+    if (kind === 'hayate') {
+      // 体を包む竜巻
+      const g = new T.LatheGeometry(Array.from({ length: 12 }, (_, i) => new T.Vector2(46 + (i / 11) ** 1.3 * 180, (i / 11) * 430)), 32)
+      for (const [c, k] of [[skin.glow, 1], ['#ffffff', 0.5]] as const) {
+        const m = new T.Mesh(g, swirl(c, 3, k, 5))
+        m.name = 'storm'
+        this.props.add(m)
+      }
     }
     if (kind === 'gougan')
       for (let i = 0; i < 11; i++) {
-        const crack = new T.Mesh(new T.BoxGeometry(1, 0.6, 1).translate(0, 0, 0.5), new T.MeshBasicMaterial({ color: skin.glow }))
+        const crack = new T.Mesh(new T.BoxGeometry(1, 0.6, 1).translate(0, 0, 0.5), new T.MeshBasicMaterial({ color: new T.Color(skin.glow).multiplyScalar(2.2) }))
         crack.rotation.y = i * 0.571 + rnd(i) * 0.3
         crack.name = 'crack'
         this.props.add(crack)
@@ -125,7 +140,7 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
       const s = new T.Shape()
       s.absarc(0, 0, 1, -1.35, 1.35, false)
       s.absellipse(-0.18, 0, 1, 0.94, 1.3, -1.3, true, 0)
-      const cut = new T.Mesh(new T.ShapeGeometry(s, 30), new T.MeshBasicMaterial({ color: '#fff6dc', transparent: true, side: T.DoubleSide, depthWrite: false }))
+      const cut = new T.Mesh(new T.ShapeGeometry(s, 30), new T.MeshBasicMaterial({ color: new T.Color('#ffd9a0').multiplyScalar(2.4), transparent: true, side: T.DoubleSide, depthWrite: false }))
       cut.name = 'cut'
       this.props.add(cut)
     }
@@ -236,12 +251,12 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
         const a = i * 2.399
         const d = slab ? 105 + (i % 6) * 58 + rnd(i) * 40 : rnd(i) * 300
         const k = out((after - d / 22) / 14)
-        if (slab) this.bit(i, Math.cos(a) * d, -46 + k * (34 + rnd(i, 2) * (18 + d * 0.16)), Math.sin(a) * d - 40, 24 + rnd(i, 3) * 20, 40 + rnd(i, 4) * 34, 22 + rnd(i) * 14, ['#5b5367', '#77694f', '#40394d'][i % 3], new T.Vector3(Math.cos(a) * 0.5, 1, Math.sin(a) * 0.5).normalize())
+        if (slab) this.bit(i, Math.cos(a) * d, -46 + k * (34 + rnd(i, 2) * (18 + d * 0.16)), Math.sin(a) * d - 40, 24 + rnd(i, 3) * 20, 40 + rnd(i, 4) * 34, 22 + rnd(i) * 14, ['#a79fb4', '#b8a888', '#857d96'][i % 3], new T.Vector3(Math.cos(a) * 0.5, 1, Math.sin(a) * 0.5).normalize())
         else {
           const f = Math.max(0, after)
           const y = 6 + f * (5 + rnd(i, 2) * 9) - f * f * 0.13
           const s = after > 0 ? 2 + rnd(i, 3) * 7 : 0
-          this.bit(i, Math.cos(a) * (40 + d + f * 2.4), y < 3 ? 3 : y, Math.sin(a) * (40 + d + f * 2.4) - 30, s, s, s, i % 4 ? '#8a7f8f' : skin.glow)
+          this.bit(i, Math.cos(a) * (40 + d + f * 2.4), y < 3 ? 3 : y, Math.sin(a) * (40 + d + f * 2.4) - 30, s, s, s, i % 4 ? '#b0a6b4' : skin.glow)
         }
       }
       for (const [i, c] of this.props.children.entries()) c.scale.set(5 + (i % 3) * 3, 1, Math.max(0.01, 620 * out(after / 16)))
@@ -256,12 +271,8 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
         const long = after < 0 ? 38 : 38 - 31 * smooth(after / 12)
         this.bit(i, Math.cos(a) * (d + push * 210), y + push * 40, Math.sin(a) * (d + push * 210) - 40, after < 0 ? 0.8 : 1.6 + smooth(after / 12) * 1.4, long, after < 0 ? 0.8 : 1.6 + smooth(after / 12) * 1.4, i % 3 ? '#5fc8ff' : '#e6f6ff')
       }
-      const u = this.props.getObjectByName('umbrella')!
-      const open = 0.1 + 0.9 * out((after + 8) / 12)
-      const settle = smooth((after - 34) / 30)
-      u.scale.set(open * (1 - settle * 0.2), 1.6 - open * 0.6, open * (1 - settle * 0.2))
-      u.position.set(-8 * settle, 148 - settle * 66, -34 * settle)
-      u.rotation.set(settle * 1.35, e * 0.03, 0, 'XYZ')
+      // 背中の大傘が、ひと開きで広がる
+      this.hero!.unfold = 0.2 + 0.98 * out((after + 8) / 12) - 0.12 * smooth((after - 34) / 30)
       pose.crouch = after < 0 ? 5 : 0
       pose.weapon = after < 0 ? 40 : 40 + (hold - 40) * smooth(after / 20)
     } else if (kind === 'hayate') {
@@ -280,9 +291,16 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
         const r = leaf ? 90 + rnd(i, 2) * 260 : (46 + y * 0.42) * wide
         const q = new T.Vector3(-Math.sin(a), 0.12, Math.cos(a)).normalize()
         const s = leaf ? 1 : thin
-        this.bit(i, Math.cos(a) * r, y, Math.sin(a) * r - 20, leaf ? 3 : 2.4 * s, leaf ? 9 : 62 * s, leaf ? 0.6 : 7 * s, leaf ? (i % 2 ? '#7dffb0' : '#ffd23f') : ['#7dffb0', '#ffffff', '#2f9f74'][i % 3], q)
+        this.bit(i, Math.cos(a) * r, y, Math.sin(a) * r - 20, leaf ? 3 : 1.2 * s, leaf ? 9 : 40 * s, leaf ? 0.6 : 1.2 * s, leaf ? (i % 2 ? '#7dffb0' : '#ffd23f') : ['#7dffb0', '#ffffff', '#2f9f74'][i % 3], q)
       }
       pose.weapon = hold
+      this.hero!.unfold = after < 0 ? 0.35 : 0.35 + 0.8 * out(after / 14)
+      this.props.children.forEach((o, i) => {
+        o.visible = thin > 0.01
+        o.rotation.y = -e * (0.22 + i * 0.07)
+        o.scale.set(wide, 1, wide)
+        ;((o as T.Mesh).material as T.ShaderMaterial).uniforms.k.value = thin * (i ? 0.5 : 1)
+      })
     } else {
       // 闇の中で、千の灯籠が中央から外へ、一斉にともる
       root.position.y = 6 + Math.sin(e / 22) * 4
@@ -321,7 +339,7 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
     // 落ちて、地面に突き立ち、わずかに揺れて止まる
     const k = Math.min(1, Math.max(0, t - 40) / 34)
     const hit = Math.max(0, t - 74)
-    g.position.set(0, (this.kind === 'shigure' ? 26 : 74) + 280 * (1 - k * k), 0)
+    g.position.set(0, (this.kind === 'shigure' ? 30 : 74) + 280 * (1 - k * k), 0)
     g.rotation.set(0, 0.55, -Math.PI / 2 + 0.2 + (1 - k) * 2.6 + Math.sin(hit * 0.7) * 0.09 * Math.exp(-hit / 12))
     if (this.hit(74)) this.shake = 5
     this.lamp.position.set(0, 60, 80)
@@ -350,11 +368,12 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
       this.camera.fov = 34
       const foot = wide ? BAR / high + 0.025 : 0.17
       const part = wide ? Math.min(0.8, (1 - foot) * 0.9) : 0.52
-      const d = tall / part / (2 * Math.tan((17 * Math.PI) / 180))
+      const girth = this.kind !== 'gougan' ? 1 : wide ? 1.3 : 1.45 // 剛巌は横に大きいので、少し引いて文字を見せる
+      const d = (tall * girth) / part / (2 * Math.tan((17 * Math.PI) / 180))
       const from = new T.Vector3(150, 120, 560)
       const to = new T.Vector3(Math.sin(t / 130) * 14, tall * 0.13, d)
       this.camera.position.lerpVectors(from, to, near)
-      this.camera.lookAt(new T.Vector3(0, 96, 0).lerp(new T.Vector3(0, (tall / part) * (0.5 - foot), 0), near))
+      this.camera.lookAt(new T.Vector3(0, 96, 0).lerp(new T.Vector3(0, ((tall * girth) / part) * (0.5 - foot), 0), near))
       this.words.forEach((w, i) => {
         const v = t - SHOW.word - i * 9
         w.visible = v >= 0
@@ -367,7 +386,7 @@ gl_FragColor = vec4(mix(vec3(.012,.008,.024), color, power*ray*exp(-d*d*13.)*.85
         const slam = 1 + (1 - out(v / 7)) * 2.4
         const glyph = wide ? Math.min(span * 0.72, broad * 0.4) : broad * 0.48
         w.position.set(0, 0, 0)
-        const at = wide ? new T.Vector3(broad * (i ? 0.265 : -0.3), span * (i ? 0.08 : 0.12), 0) : new T.Vector3((i ? 1 : -1) * broad * 0.24, span * 0.48 - glyph * (i ? 0.52 : 0.48), 0)
+        const at = wide ? new T.Vector3(broad * (girth > 1 ? (i ? 0.3 : -0.35) : i ? 0.265 : -0.3), span * (i ? 0.08 : 0.12), 0) : new T.Vector3((i ? 1 : -1) * broad * 0.24, span * 0.48 - glyph * (i ? 0.52 : 0.48), 0)
         w.quaternion.copy(this.camera.quaternion)
         w.position.copy(this.camera.position).add(new T.Vector3(at.x, at.y, -(d + depth)).applyQuaternion(this.camera.quaternion))
         w.rotateZ(i ? -0.05 : 0.06)

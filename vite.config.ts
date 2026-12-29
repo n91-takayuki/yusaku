@@ -8,6 +8,10 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['apple-touch-icon.png'],
+      workbox: {
+        // 質感の画像は 3D を選んだときに読み、2回目からは端末に残したものを使う（2D だけの人に先読みさせない）
+        runtimeCaching: [{ urlPattern: /\.jpg$/, handler: 'CacheFirst', options: { cacheName: 'yusaku-tex', expiration: { maxEntries: 60 } } }],
+      },
       manifest: {
         name: '付喪烈戦',
         short_name: '付喪烈戦',

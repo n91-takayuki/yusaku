@@ -129,11 +129,19 @@ const look = choice<'2d' | '3d'>('look', '3d', ['2d', '3d'], (v) => void setLook
 async function setLook(v: '2d' | '3d') {
   $('lookNote').textContent = ''
   if (v === '3d' && !solid) {
+    // 質感がそろう前に始めると見た目がくずれるので、少しだけ待ってもらう
+    const start = document.querySelector<HTMLButtonElement>('#title .start')!
+    start.disabled = true
+    $('lookNote').textContent = '3Dを用意しています…'
     try {
-      const { World3D } = await import('./world3d')
+      const { World3D, preload } = await import('./world3d')
+      await preload()
+      $('lookNote').textContent = ''
       solid ??= new World3D($<HTMLCanvasElement>('view3d'))
     } catch {
       $('lookNote').textContent = 'この端末では3Dを使えないため、2Dで表示します'
+    } finally {
+      start.disabled = false
     }
   }
   // 読み込み中に選び直された場合に備えて、今の選択に合わせる

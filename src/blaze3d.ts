@@ -30,6 +30,8 @@ function clouds(n = 128) {
 }
 
 const HEAT = `vec3 heat(float h){ return h<.35 ? mix(vec3(.16,.012,.004), vec3(1.25,.13,.015), h/.35) : h<.72 ? mix(vec3(1.25,.13,.015), vec3(2.6,.85,.1), (h-.35)/.37) : mix(vec3(2.6,.85,.1), vec3(3.6,2.7,1.5), (h-.72)/.28); }`
+/** 炎の色を変える。白のままなら、ふつうの炎 */
+const HUE = 'vec3 hue(vec3 q, vec3 c){ if (min(c.r,min(c.g,c.b)) > .95) return q; float l = max(q.r,max(q.g,q.b)); return mix(c, vec3(1.), smoothstep(1.6,3.6,l)*.6)*l; }'
 /** 足し算の光と、かぶせる煙を、同じ描画で混ぜる */
 const BLEND = { transparent: true, depthWrite: false, blending: T.CustomBlending, blendEquation: T.AddEquation, blendSrc: T.OneFactor, blendDst: T.OneMinusSrcAlphaFactor, side: T.DoubleSide } as const
 
@@ -87,12 +89,12 @@ vec4 c = modelViewMatrix * vec4(put,1.); vec2 o;
 if (info.z > 1.5 && info.z < 2.5) { vec2 d = (viewMatrix*vec4(vel,0.)).xy; float l = length(d); d = l>.01 ? d/l : vec2(0.,1.); o = d*position.y*s*(1.+l*.34) + vec2(-d.y,d.x)*position.x*s*.42; }
 else { float a = info.w*6.28 + info.x*(info.w-.5)*3.; o = mat2(cos(a),sin(a),-sin(a),cos(a))*position.xy*s; }
 c.xy += o; gl_Position = projectionMatrix*c; }`,
-      fragmentShader: `uniform sampler2D noise; varying vec2 u; varying vec3 col; varying vec4 i; ${HEAT}
+      fragmentShader: `uniform sampler2D noise; varying vec2 u; varying vec3 col; varying vec4 i; ${HEAT} ${HUE}
 void main(){ float k = i.x, d = length(u);
 if (i.z > 1.5 && i.z < 2.5) { float a = pow(max(0.,1.-d),1.6)*(1.-k*k); gl_FragColor = vec4(col*a*3.4 + vec3(a*a*1.6), a*.25); return; }
 float n = texture2D(noise, u*.23+vec2(i.w*7.3, i.w*3.1-k*.35)).r, m = texture2D(noise, u*.55+vec2(i.w*2.7+k*.2, i.w*5.9-k*.5)).r;
 float shape = smoothstep(1., .12, d + (n-.5)*1.05 + (m-.5)*.45 + k*.18);
-if (i.z < .5) { float h = clamp(shape*1.25 - k*.85 + (m-.5)*.4, 0., 1.); float a = shape*smoothstep(1.,.62,k); gl_FragColor = vec4(heat(h)*a*(.35+h*.75), a*(.28+k*.4)); }
+if (i.z < .5) { float h = clamp(shape*1.25 - k*.85 + (m-.5)*.4, 0., 1.); float a = shape*smoothstep(1.,.62,k); gl_FragColor = vec4(hue(heat(h),col)*a*(.35+h*.75), a*(.28+k*.4)); }
 else { float a = shape*(1.-k)*smoothstep(0.,.14,k)*(i.z < 1.5 ? .46 : .4); vec3 c = col*(.55+m*.6+max(0.,u.y)*.2); gl_FragColor = vec4(c*a, a); } }`,
     }))
     dots.frustumCulled = false
@@ -102,14 +104,14 @@ else { float a = shape*(1.-k)*smoothstep(0.,.14,k)*(i.z < 1.5 ? .46 : .4); vec3 
     const flame = arc(3)
     for (let n = 0; n < 8; n++) {
       const o = new T.Mesh(flame, new T.ShaderMaterial({
-        ...BLEND, uniforms: { noise: { value: this.noise }, k: { value: 0 }, seed: { value: 0 } },
+        ...BLEND, uniforms: { noise: { value: this.noise }, k: { value: 0 }, seed: { value: 0 }, tone: { value: new T.Color('#fff') } },
         vertexShader: 'varying vec2 u; void main(){ u = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-        fragmentShader: `uniform sampler2D noise; uniform float k, seed; varying vec2 u; ${HEAT}
+        fragmentShader: `uniform sampler2D noise; uniform float k, seed; uniform vec3 tone; varying vec2 u; ${HEAT} ${HUE}
 void main(){ float n = texture2D(noise, vec2(u.x*1.1-k*.7+seed, u.y*.45+k*.5)).r, m = texture2D(noise, vec2(u.x*2.7-k*1.4, u.y*1.1+seed)).r;
 float head = k*2.4, trail = smoothstep(head+.02, head-.08, u.x)*smoothstep(-.1+k*1.15-.25, k*1.15+.12, u.x + (n-.5)*.35);
 float edge = smoothstep(0.,.5, u.y + (n-.62)*1.1 - k*.35)*smoothstep(1., .93, u.y + (m-.5)*.12);
 float a = trail*edge*smoothstep(0.,.08,u.x)*smoothstep(1.,.9,u.x); float h = clamp(u.y*.95 + (n-.5)*.7 + .2 - k*.75, 0., 1.);
-gl_FragColor = vec4(heat(h)*a*(1.1-k*.4), a*.55); }`,
+gl_FragColor = vec4(hue(heat(h),tone)*a*(1.1-k*.4), a*.55); }`,
       }))
       o.visible = false
       o.rotation.order = 'YXZ'
@@ -121,15 +123,15 @@ gl_FragColor = vec4(heat(h)*a*(1.1-k*.4), a*.55); }`,
     for (let n = 0; n < 10; n++) {
       const o = new T.Mesh(plate, new T.ShaderMaterial({
         ...BLEND, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
-        uniforms: { noise: { value: this.noise }, k: { value: 0 }, hot: { value: 0 }, seed: { value: 0 }, crack: { value: 0 } },
+        uniforms: { noise: { value: this.noise }, k: { value: 0 }, hot: { value: 0 }, seed: { value: 0 }, crack: { value: 0 }, tone: { value: new T.Color('#fff') } },
         vertexShader: 'varying vec2 u; void main(){ u = position.xz; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-        fragmentShader: `uniform sampler2D noise; uniform float k, hot, seed, crack; varying vec2 u; ${HEAT}
+        fragmentShader: `uniform sampler2D noise; uniform float k, hot, seed, crack; uniform vec3 tone; varying vec2 u; ${HEAT} ${HUE}
 void main(){ float d = length(u), an = atan(u.y,u.x)/6.2832; float n = texture2D(noise,u*.32+seed).r, m = texture2D(noise,u*1.3+seed*2.).r;
 float burn = smoothstep(1.,.1,d+(n-.5)*1.1+(m-.5)*.3)*(crack>.5?.45:.9);
 float w = an*11.+(n-.5)*2.6+seed*9.; float line = abs(fract(w)-.5); float len = .45+.5*fract(sin(floor(w)*12.9+seed)*43.7);
 float rift = crack*smoothstep(.055*(1.1-d)/max(d,.12)+.012, .0, line)*smoothstep(len,len-.12,d)*smoothstep(.0,.05,d);
 float glow = smoothstep(.09,.0,abs(n-.5+(m-.5)*.25))*burn*hot + rift*hot*1.4; float fade = smoothstep(1.,.72,k);
-float a = clamp(burn*.78+rift*.95,0.,.95)*fade; gl_FragColor = vec4(vec3(.018,.012,.012)*a + heat(clamp(glow,0.,1.)*.75)*min(1.,glow*1.3)*fade, a); }`,
+float a = clamp(burn*.78+rift*.95,0.,.95)*fade; gl_FragColor = vec4(vec3(.018,.012,.012)*a + hue(heat(clamp(glow,0.,1.)*.75),tone)*min(1.,glow*1.3)*fade, a); }`,
       }))
       o.visible = false
       o.renderOrder = 1
@@ -160,38 +162,39 @@ float a = clamp(burn*.78+rift*.95,0.,.95)*fade; gl_FragColor = vec4(vec3(.018,.0
   }
 
   /** ふくらむ火の玉と、あとに残る煙 */
-  boom(x: number, y: number, z: number, count: number, wide: number, speed: number, smoke = 0.4) {
+  boom(x: number, y: number, z: number, count: number, wide: number, speed: number, smoke = 0.4, tone = '#fff') {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2
       const r = Math.sqrt(Math.random())
       const v = speed * (0.3 + Math.random() * 0.7)
       const [cx, cz] = [Math.cos(a) * r, Math.sin(a) * r]
-      this.puff('fire', x + cx * wide * 0.5, y + (Math.random() - 0.3) * wide * 0.6, z + cz * wide * 0.5, cx * v, v * (0.25 + Math.random() * 0.8), cz * v, wide * (0.32 + Math.random() * 0.36), 20 + Math.random() * 20, '#fff', -0.06, 0.03)
+      this.puff('fire', x + cx * wide * 0.5, y + (Math.random() - 0.3) * wide * 0.6, z + cz * wide * 0.5, cx * v, v * (0.25 + Math.random() * 0.8), cz * v, wide * (0.32 + Math.random() * 0.36), 20 + Math.random() * 20, tone, -0.06, 0.03)
       if (Math.random() < smoke) this.puff('smoke', x + cx * wide * 0.7, y + wide * 0.3, z + cz * wide * 0.7, cx * v * 0.5, 2 + Math.random() * 3, cz * v * 0.5, wide * (0.4 + Math.random() * 0.4), 60 + Math.random() * 50, '#3a2c2c', -0.02, 0.014)
     }
   }
 
   /** 燃える斬撃。斬った跡に、火がしばらく残る */
-  slash(x: number, y: number, z: number, turn: number, tilt: number, size: number, life = 18) {
+  slash(x: number, y: number, z: number, turn: number, tilt: number, size: number, life = 18, tone = '#fff', spark = '#ff9a3c') {
     const s = this.arcs.reduce((a, b) => (a.life <= b.life ? a : b))
     s.life = s.max = life
     s.o.position.set(x, y, z)
     s.o.rotation.set(tilt, turn, 0)
     s.o.scale.setScalar(size)
     s.o.material.uniforms.seed.value = Math.random() * 9
+    s.o.material.uniforms.tone.value.set(tone)
     s.o.updateMatrixWorld()
     const v = new T.Vector3()
     for (let i = 0; i < 20; i++) {
       const a = (i / 19 - 0.5) * 2.7
       const r = 0.78 + Math.random() * 0.2
       v.set(Math.cos(a) * r, 0, Math.sin(a) * r).applyMatrix4(s.o.matrix)
-      this.puff('fire', v.x, v.y, v.z, (v.x - x) * 0.008, 0.9 + Math.random() * 1.6, (v.z - z) * 0.008, size * (0.09 + Math.random() * 0.09), 14 + i * 0.7 + Math.random() * 16, '#fff', -0.07, 0.004)
-      if (i % 3 === 0) this.puff('spark', v.x, v.y, v.z, (v.x - x) * 0.07, 2 + Math.random() * 5, (v.z - z) * 0.07, 4, 24 + Math.random() * 16, '#ff9a3c', 0.3)
+      this.puff('fire', v.x, v.y, v.z, (v.x - x) * 0.008, 0.9 + Math.random() * 1.6, (v.z - z) * 0.008, size * (0.09 + Math.random() * 0.09), 14 + i * 0.7 + Math.random() * 16, tone, -0.07, 0.004)
+      if (i % 3 === 0) this.puff('spark', v.x, v.y, v.z, (v.x - x) * 0.07, 2 + Math.random() * 5, (v.z - z) * 0.07, 4, 24 + Math.random() * 16, spark, 0.3)
     }
   }
 
   /** 床に残る焦げ跡（crack なら、赤く光るひびも） */
-  scorch(x: number, z: number, size: number, crack = false, life = 280, y = 0) {
+  scorch(x: number, z: number, size: number, crack = false, life = 280, y = 0, tone = '#fff') {
     const s = this.marks.reduce((a, b) => (a.life <= b.life ? a : b))
     s.life = s.max = life
     s.o.position.set(x, y + 3.2 + this.marks.indexOf(s) * 0.12, z)
@@ -199,6 +202,7 @@ float a = clamp(burn*.78+rift*.95,0.,.95)*fade; gl_FragColor = vec4(vec3(.018,.0
     s.o.scale.setScalar(size)
     s.o.material.uniforms.seed.value = Math.random() * 9
     s.o.material.uniforms.crack.value = crack ? 1 : 0
+    s.o.material.uniforms.tone.value.set(tone)
   }
 
   tick() {
