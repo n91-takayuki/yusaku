@@ -334,6 +334,7 @@ export class Warrior3D {
   private robe?: T.Mesh
   private lit: { m: T.MeshToonMaterial; color: T.Color; glow: number }[] = []
   private shining = false
+  private red = false
 
   constructor(readonly kind: KindName, s: Skin) {
     const b = BUILD[kind]
@@ -422,9 +423,19 @@ export class Warrior3D {
   }
 
   /** 当たった瞬間に白く光らせる。色を渡すと、全身がその色の影になる */
-  shine(on: boolean, color = '#ffffff') {
-    if (on === this.shining) return
+  /** 当たった瞬間は白く、撃破のねらいどきは赤く脈打つ（alarm は 0〜1） */
+  shine(on: boolean, color = '#ffffff', alarm = 0) {
+    if (!on && alarm > 0) {
+      this.shining = this.red = true
+      for (const l of this.lit) {
+        l.m.emissive.set('#ff1c0c')
+        l.m.emissiveIntensity = alarm
+      }
+      return
+    }
+    if (on === this.shining && !this.red) return
     this.shining = on
+    this.red = false
     for (const l of this.lit) {
       l.m.emissive.set(on ? color : l.color)
       l.m.emissiveIntensity = on ? 0.95 : l.glow

@@ -2,7 +2,7 @@
 import type { EasyButtons } from './assist'
 import { LEVELS, type Level } from './cpu'
 import type { KindName } from './kinds'
-import { ARENA, gap, idle3, onRoof, type Input3, type Way, type World3 } from './sim3'
+import { ARENA, gap, idle3, onRoof, ripe, type Input3, type Way, type World3 } from './sim3'
 
 const angle = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.atan2(b.x - a.x, b.z - a.z)
 
@@ -36,12 +36,32 @@ function pick(kind: KindName, d: number, w: World3, who: number, r: number): Way
   }
 }
 
+/** 決め手にならないうちに、奥義を使ってしまう割合 */
+const LOOSE = 0.11
+
+/** とどめの「わざ」。間合いで選ぶ */
+function finisher(kind: KindName, d: number, r: number): Way | null {
+  switch (kind) {
+    case 'guren':
+      return d < 125 ? (r < 0.6 ? 'back' : r < 0.85 ? 'front' : 'none') : d < 380 ? 'front' : null
+    case 'gougan':
+      return d < 190 ? (r < 0.6 ? 'front' : 'back') : d < 480 ? 'back' : null
+    case 'shigure':
+      return d < 170 ? (r < 0.5 ? 'back' : 'none') : d < 560 ? (r < 0.75 ? 'none' : 'back') : null
+    case 'hayate':
+      return d < 700 ? (r < 0.45 ? 'front' : r < 0.75 ? 'back' : 'none') : null
+    case 'yugen':
+      return d < 135 ? 'back' : d < 270 ? (r < 0.6 ? 'front' : 'none') : r < 0.5 ? 'none' : null
+  }
+}
+
 export function createCpu3(who: 0 | 1, name: Level = 'normal', random: () => number = Math.random) {
   const level = LEVELS[name]
   let plan = idle3()
   let hold = 0
   let wait = 0
   let side = 1
+  let chance = -1
 
   return (w: World3): Input3 => {
     const me = w.fighters[who]
@@ -57,6 +77,11 @@ export function createCpu3(who: 0 | 1, name: Level = 'normal', random: () => num
       else if (me.vy > 0 && me.y > 40 && me.jumps === 0) back.special = !me.prev.special
       return back
     }
+    // 飛ばした相手を、追いかけて空中で続ける
+    if ((me.chase ?? 0) > 0 && foe.state === 'hurt' && me.state !== 'dodge' && Math.hypot(foe.x, foe.z) < ARENA + 40) {
+      if (chance < 0) chance = random()
+      if (chance < level.attack * 0.5) return { ...idle3(cam), dodge: !me.prev.dodge }
+    } else chance = -1
     if (hold > 0) {
       hold--
       return { ...plan, cam }
@@ -117,12 +142,22 @@ export function createCpu3(who: 0 | 1, name: Level = 'normal', random: () => num
         return { ...plan }
       }
     }
-    if (me.gauge >= 100 && d < (me.kind === 'guren' ? 620 : 900) && foe.safe <= 0 && random() < level.ult) {
+    // 奥義は、決め手になるまで温存しがち
+    if (me.gauge >= 100 && d < (me.kind === 'guren' ? 560 : 900) && foe.safe <= 0 && foe.ground && !['shield', 'dodge'].includes(foe.state) && !['rise', 'steam'].includes(foe.state === 'attack' ? foe.move : '') && random() < level.ult * (foe.damage >= 106 ? 2.4 : LOOSE)) {
       plan.ult = true
       return { ...plan }
     }
 
     const archer = me.kind === 'shigure'
+    // 撃破できそうなら、とどめの「わざ」を狙う
+    if (ripe(foe) && me.gauge < 100 && Math.abs(dy) < 130 && random() < level.attack * 0.75) {
+      const way = finisher(me.kind, d, random())
+      if (way) {
+        plan.special = true
+        plan.way = way
+        return { ...plan }
+      }
+    }
     if (random() < level.attack * (archer ? 0.45 : 0.4) && Math.abs(dy) < 120) {
       const way = pick(me.kind, d, w, who, random())
       if (way) {

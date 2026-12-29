@@ -5,7 +5,7 @@ import { KINDS, move, type KindName } from './kinds'
 import { SCENERY } from './scenery'
 import type { StageName } from './stages'
 import { poseOf } from './poses'
-import type { World3 } from './sim3'
+import { edgeOf, ripe, type World3 } from './sim3'
 import type { Body, World3D } from './world3d'
 
 const TAU = Math.PI * 2
@@ -79,6 +79,7 @@ export class View {
   private frame = 0
   private stage: StageName = 'dusk'
   private invert = 0 // 奥義のとどめで、色を反転させる
+  private combo = { n: 0, who: 0, life: 0, pop: 0 } // 連撃の数
   private burstOut = { t: 0, x: 0, y: 0, z: 0, dx: 0, dy: 0, color: '#fff' } // 撃破の演出
   /** 入れると、キャラと舞台は 3D 側が描き、ここは演出だけを上に重ねる */
   solid: World3D | null = null
@@ -170,7 +171,8 @@ export class View {
       if (e.type === 'dodge') this.burst(e.x, e.y - 20, 6, 3, '#e6f4ff', 'puff', 8)
       if (e.type === 'hit') {
         const { glow } = skinOf(this.kinds, 1 - e.who)
-        this.pops.push({ x: e.x, y: e.y - 40, z: e.z ?? 0, dx: (Math.random() - 0.5) * 3, text: String(Math.max(1, Math.round(e.damage))), size: 26 + Math.min(44, e.damage * 2), life: 52, color: e.damage > 11 ? '#ffe14a' : glow })
+        this.pops.push({ x: e.x, y: e.y - 40, z: e.z ?? 0, dx: (Math.random() - 0.5) * 3, text: String(Math.max(1, Math.round(e.damage))), size: 26 + Math.min(44, e.damage * 2) + Math.min(26, ((e.chain ?? 1) - 1) * 4), life: 52, color: e.damage > 11 ? '#ffe14a' : glow })
+        if ((e.chain ?? 0) > 1) this.combo = { n: e.chain!, who: 1 - e.who, life: 74, pop: 10 }
         const strong = Math.min(1, e.speed / 24)
         // 強く当たるほど、光の筋と輪が増える
         this.burst(e.x, e.y, 10 + Math.round(strong * 30), 9 + strong * 16, glow, 'spark', 9 + strong * 8)
@@ -234,10 +236,63 @@ export class View {
 
     c.clearRect(0, 0, this.w, this.h)
     if (!title && !w.cutin) this.marks(w)
+    if (!title && !w.cutin) this.tension(w, still)
     this.numbers(still, (x, y, z) => solid.spot(x, y, z))
     this.names(still, (x, y, z) => solid.spot(x, y, z))
     if (!title) this.screenEffects(w as unknown as World, still)
     if (w.cutin) this.cutin(w as unknown as World)
+  }
+
+  /** 連撃の数と、撃破のねらいどきの知らせ */
+  private tension(w: World3, still: boolean) {
+    const { c, combo } = this
+    c.save()
+    c.textAlign = 'center'
+    c.textBaseline = 'alphabetic'
+    c.lineJoin = 'round'
+    if (combo.life > 0) {
+      c.save()
+      // 続くほど、大きく、熱い色になる
+      const heat = Math.min(1, (combo.n - 2) / 8)
+      const size = Math.min(this.w * 0.12, 40 + combo.n * 6) * (1 + combo.pop * 0.07)
+      const x = combo.who ? this.w * 0.82 : this.w * 0.18
+      c.globalAlpha = Math.min(1, combo.life / 16)
+      c.translate(x + (Math.random() - 0.5) * combo.pop * heat, this.h * 0.36)
+      c.rotate(-0.08)
+      c.font = `800 ${size}px ${MINCHO}`
+      c.lineWidth = size * 0.16
+      c.strokeStyle = INK
+      c.strokeText(`${combo.n}`, 0, 0)
+      c.fillStyle = `color-mix(in oklab, #ff3b1f ${heat * 100}%, #ffe14a)`
+      c.fillText(`${combo.n}`, 0, 0)
+      c.font = `800 ${size * 0.42}px ${MINCHO}`
+      const label = combo.n > 9 ? '大連撃' : '連撃'
+      c.strokeText(label, 0, size * 0.52)
+      c.fillStyle = '#fff'
+      c.fillText(label, 0, size * 0.52)
+      c.restore()
+      if (!still) {
+        combo.life--
+        if (combo.pop > 0) combo.pop--
+      }
+    }
+    w.fighters.forEach((f, i) => {
+      if (!ripe(f)) return
+      const at = this.solid!.spot(f.x, f.y - KINDS[f.kind].body.height * (i ? 2.25 : 1.75), f.z)
+      if (!at.front) return
+      const cornered = edgeOf(f) > 0.55
+      c.globalAlpha = 0.72 + Math.sin(this.frame / 5) * 0.28
+      c.font = `800 ${cornered ? 26 : 20}px ${MINCHO}`
+      c.lineWidth = 7
+      c.strokeStyle = INK
+      const label = cornered ? (i ? '追い込み' : '追い込まれ') : i ? '撃破のねらいどき' : '危険'
+      // 上のボタンと時計には重ねない
+      const y = Math.max(128, at.y)
+      c.strokeText(label, at.x, y)
+      c.fillStyle = '#ff4a36'
+      c.fillText(label, at.x, y)
+    })
+    c.restore()
   }
 
   /** 相手の名札と、注目の印。見えないときは、いる方向を示す */
@@ -268,6 +323,7 @@ export class View {
       return
     }
     const top = this.solid!.spot(foe.x, foe.y - KINDS[foe.kind].body.height * 1.5, foe.z)
+    top.y = Math.max(156, top.y)
     c.font = `800 ${Math.max(16, Math.min(26, 24 * top.scale))}px ${MINCHO}`
     c.lineWidth = 6
     c.strokeStyle = INK

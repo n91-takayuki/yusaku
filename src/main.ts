@@ -313,6 +313,8 @@ function tick() {
   }
   advance(() => play(world.events, world.fighters.map((f) => f.kind) as [KindName, KindName]))
   hud()
+  // 撃破の一撃は、当たった瞬間からスローにする
+  if (world.events.some((e) => e.type === 'hit' && e.fatal)) slow = 48
   if (world.events.some((e) => e.type === 'ko')) slow = world.phase === 'over' ? 80 : 34
   if (world.phase === 'over' && ++ending > 60) {
     // 勝利の演出へ

@@ -4,7 +4,7 @@ import { Effects } from './fx3d'
 import { KINDS, move, type KindName } from './kinds'
 import { fanShape, solid, toon, block, Warrior3D, weapon3d } from './model3d'
 import { SCENERY } from './scenery'
-import { ARENA, type Fighter3, type Shot3, type World3 } from './sim3'
+import { ARENA, edgeOf, ripe, type Fighter3, type Shot3, type World3 } from './sim3'
 import type { GameEvent } from './sim'
 import type { StageName } from './stages'
 import { skinOf, type Pose, type Skin } from './warriors'
@@ -48,6 +48,10 @@ export class World3D {
   private eye = new T.Vector3(0, 300, -700)
   private look = new T.Vector3()
   private shake = 0
+  /** 強い一撃で、カメラが寄る量 */
+  private punch = 0
+  private fatal = 0
+  private been = [new T.Vector3(), new T.Vector3()] // 前のコマの位置。飛んだ跡に使う
   private seen = ['', ''] // 同じ技の光を、2度出さないため
   private stage?: StageName
   private people: (Warrior3D | undefined)[] = []
@@ -676,7 +680,15 @@ export class World3D {
         if (mesh.material instanceof T.ShaderMaterial) mesh.visible = top.m[0].opacity > 0.7
       })
     }
-    this.point(this.w > this.h ? FOV : 66, 0)
+    const wide = this.w > this.h ? FOV : 66
+    this.point(wide, 0)
+    if (this.punch > 0 && !this.calm.matches) {
+      // 寄るのは、2人がはみ出さない所まで
+      const far = Math.max(this.reach(me), foe.state === 'gone' || !this.lock ? 0 : this.reach(foe))
+      this.point(wide * Math.max(1 - this.punch * 0.34, Math.min(1, far / 0.9)), 0)
+    }
+    if (this.fatal > 0) this.fatal--
+    this.punch = this.punch < 0.02 ? 0 : this.fatal > 0 ? this.punch : this.punch * 0.88
   }
 
   /** 画面の真ん中から、どれだけ端に寄って見えるか。1 で画面の端 */
@@ -713,6 +725,7 @@ export class World3D {
     this.eye.set(me.x - Math.sin(this.yaw) * 1100, 760, me.z - Math.cos(this.yaw) * 1100)
     this.look.set(0, 60, 0)
     this.fx.clear()
+    this.punch = this.fatal = 0
   }
 
   /** 舞台の位置を、画面の位置に直す */
@@ -737,16 +750,27 @@ export class World3D {
       const own = skinOf(kinds, 'who' in e ? e.who : 0)
       const colors = [by.glow, by.light, by.main, by.glow, '#ffffff']
       if (e.type === 'hit') {
-        const k = Math.min(1, e.speed / 26)
-        fx.burst(x, y, z, 22 + Math.round(k * 60), 8 + k * 22, colors, 6 + k * 9)
-        fx.ring(x, y, z, 90 + k * 240, by.glow, 20, false, this.camera)
-        if (k > 0.35) {
-          fx.ring(x, 4, z, 240 + k * 360, by.light, 28)
-          fx.pillar(x, 0, z, 26 + k * 70, by.glow, 22)
-          fx.geyser(x, 0, z, 26, 120, 16, colors)
+        // 弱・中・強で、光の大きさと揺れをはっきり分ける
+        const tier = e.tier ?? 1
+        const foe = w.fighters[e.who]
+        const size = Math.hypot(foe.vx, foe.vz) || 1
+        fx.impact(kinds[1 - e.who], tier, x, y, z, foe.vx / size, foe.vz / size, this.camera)
+        fx.burst(x, y, z, [4, 12, 26][tier], [6, 15, 30][tier], colors, [3, 4, 5][tier])
+        fx.flash(x, y + 60, z, by.glow, [2, 7, 18][tier])
+        this.shake = Math.max(this.shake, [1, 12, 40][tier])
+        if (tier === 2) {
+          // 衝撃波：床と、相手のまわりに
+          fx.shock(x, 5, z, 620, '#ffffff', 26)
+          fx.shock(x, y, z, 300, by.glow, 20, this.camera)
+          this.punch = Math.max(this.punch, 0.55)
         }
-        fx.flash(x, y + 60, z, by.glow, 5 + k * 9)
-        this.shake = Math.max(this.shake, 6 + k * 30)
+        if (e.fatal) {
+          // 撃破の一撃：時間が止まり、カメラが寄る
+          this.punch = 1
+          this.fatal = 46
+          for (const r of [420, 900]) fx.shock(x, y, z, r, r === 420 ? '#ffffff' : by.glow, 34, this.camera)
+          this.shake = 64
+        }
       } else if (e.type === 'finish') {
         for (const [r, c] of [[420, '#ffffff'], [760, by.glow], [1150, by.light]] as const) fx.ring(x, 6, z, r, c, 44)
         for (let i = 0; i < 9; i++) {
@@ -777,7 +801,10 @@ export class World3D {
       else if (e.type === 'block' || e.type === 'armor') fx.burst(x, y, z, 16, 10, ['#bfeaff', '#ffffff'], 6)
       else if (e.type === 'grab') fx.ring(x, y, z, 130, '#ffd23f', 16, false, this.camera)
       else if (e.type === 'land' || e.type === 'jump') fx.ring(x, y + 3, z, 58, '#ffffff', 14)
-      else if (e.type === 'dodge') {
+      else if (e.type === 'chase') {
+        fx.ring(x, y + 40, z, 130, own.glow, 18, false, this.camera)
+        fx.burst(x, y + 40, z, 26, 14, [own.glow, '#ffffff'], 7, 0)
+      } else if (e.type === 'dodge') {
         fx.ring(x, y + 40, z, 90, own.glow, 16, false, this.camera)
         fx.burst(x, y + 45, z, 16, 8, [own.glow, '#ffffff'], 5, 0)
       } else if (e.type === 'spawn' && (e.kind === 'arrow' || e.kind === 'tessen' || e.kind === 'wisp')) fx.burst(x, y, z, 12, 9, [own.glow, '#ffffff'], 5, 0.05)
@@ -903,7 +930,13 @@ export class World3D {
       p.root.scale.setScalar(size)
       p.root.rotation.y = f.yaw - Math.PI / 2 + (close ? 0 : -0.12)
       p.set(body.pose)
-      p.shine(body.flash)
+      const alarm = !close && !still && ripe(f) ? (0.22 + edgeOf(f) * 0.3) * (0.6 + 0.4 * Math.sin(frame / (edgeOf(f) > 0.55 ? 2.6 : 5))) : 0
+      p.shine(body.flash, undefined, alarm)
+      const now3 = new T.Vector3(f.x, -f.y + 48, f.z)
+      const pace = Math.hypot(f.vx, f.vy, f.vz)
+      if (!close && !still && !w.freeze && f.state === 'hurt' && pace > 22) this.fx.trail(this.been[i], now3, Math.min(46, 12 + pace * 0.6), skinOf(kinds, 1 - i).glow)
+      if (!close && !still && f.state === 'dodge' && pace > 30) this.fx.trail(this.been[i], now3, 24, skin.glow)
+      this.been[i].copy(now3)
       if (close || still) return
       this.strike(f, i, skin, frame)
       const m = move(f.kind, f.move)

@@ -85,6 +85,14 @@ test('400試合の数字が、遊びやすさの条件に入る', () => {
   expect(m.afterUlt).toBeLessThanOrEqual(0.2)
   expect(m.seconds).toBeGreaterThan(100)
   expect(m.seconds).toBeLessThan(140)
+  expect(m.top).toBeLessThanOrEqual(0.25)
+  expect(m.special).toBeGreaterThanOrEqual(0.3)
+  expect(m.ultKo).toBeGreaterThanOrEqual(0.1)
+  expect(m.ultKo).toBeLessThanOrEqual(0.15)
+  expect(m.damageAtKo).toBeGreaterThanOrEqual(100)
+  expect(m.damageAtKo).toBeLessThanOrEqual(130)
+  // どのキャラにも、撃破を狙える「わざ」が2つ以上ある
+  for (const [kind, arts] of Object.entries(m.arts)) expect(Object.values(arts).filter((n) => n >= 10).length, kind).toBeGreaterThanOrEqual(2)
   for (const [pair, rate] of Object.entries(m.rates)) {
     expect(rate, pair).toBeGreaterThanOrEqual(0.3)
     expect(rate, pair).toBeLessThanOrEqual(0.7)

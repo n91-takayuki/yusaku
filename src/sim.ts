@@ -85,10 +85,10 @@ export interface Shot {
 }
 
 export type GameEvent =
-  | { type: 'hit'; x: number; y: number; z?: number; damage: number; speed: number; who: number }
+  | { type: 'hit'; x: number; y: number; z?: number; damage: number; speed: number; who: number; by?: MoveName; tier?: 0 | 1 | 2; chain?: number; fatal?: boolean }
   | { type: 'ult'; who: number }
   | { type: 'spawn'; kind: ShotKind; x: number; y: number; z?: number; who: number }
-  | { type: 'counter' | 'armor' | 'grab' | 'slam' | 'finish' | 'block' | 'dodge' | 'land' | 'jump' | 'break'; x: number; y: number; z?: number; who: number }
+  | { type: 'counter' | 'armor' | 'grab' | 'slam' | 'finish' | 'block' | 'dodge' | 'land' | 'jump' | 'break' | 'chase'; x: number; y: number; z?: number; who: number }
   | { type: 'swing'; move: MoveName; who: number }
   | { type: 'ko'; x: number; y: number; z?: number; who: number }
   | { type: 'go' | 'sudden' | 'over' }

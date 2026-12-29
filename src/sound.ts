@@ -87,14 +87,54 @@ function ultimate(kind: KindName) {
   else for (let i = 0; i < 9; i++) tone(880 * 2 ** (i / 6), 860 * 2 ** (i / 6), 0.5, 0.08, 'sine', 0.95 + i * 0.09) // 水の鈴
 }
 
+/** 連撃が続くほど上がっていく音（和風の五音） */
+const RISE = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22, 24]
+/** 命中の音。弱は軽く短く、中は重く、強は腹に響く。キャラごとに響きも変える */
+function impact(kind: KindName, tier: 0 | 1 | 2, chain: number, fatal: boolean) {
+  if (chain > 1) {
+    const n = 392 * 2 ** (RISE[Math.min(RISE.length - 1, chain - 2)] / 12)
+    tone(n, n * 0.99, 0.2, 0.1 + Math.min(0.1, chain * 0.012), 'triangle')
+    if (chain > 4) tone(n * 2, n * 1.98, 0.14, 0.05, 'square')
+  }
+  if (tier === 0) {
+    hiss(1900, 0.06, 0.3)
+    tone(320, 150, 0.07, 0.2)
+    return
+  }
+  if (tier === 1) {
+    hiss(850, 0.17, 0.62)
+    tone(210, 58, 0.24, 0.5)
+  } else {
+    tone(150, 34, 0.62, 0.95, 'sine')
+    tone(74, 40, 0.34, 0.5, 'square')
+    hiss(480, 0.42, 0.9, 0, 120)
+    hiss(3400, 0.09, 0.5)
+  }
+  const v = tier === 2 ? 1 : 0.55
+  if (kind === 'guren') hiss(700, 0.4, 0.45 * v, 0.02, 2600)
+  else if (kind === 'gougan') for (let i = 0; i < 3 * tier; i++) hiss(300 + i * 90, 0.1, 0.4 * v, 0.06 + i * 0.05)
+  else if (kind === 'shigure') tone(1500, 380, 0.3, 0.14 * v, 'sine', 0.02)
+  else if (kind === 'hayate') tone(2900, 4300, 0.22, 0.07 * v, 'sawtooth')
+  else tone(330, 294, 0.6, 0.2 * v, 'sine', 0.02)
+  if (fatal) {
+    // 撃破の一撃：音が沈み、重い鐘と太鼓が鳴る
+    boom(1, 0.03)
+    gong(0.5, 0.05)
+    tone(46, 27, 1.7, 0.9, 'sine', 0.05)
+    tone(1800, 70, 0.9, 0.14, 'sawtooth', 0.05)
+  }
+}
+
 export function play(events: GameEvent[], kinds: [KindName, KindName]) {
   if (!sound.on || ctx?.state !== 'running') return
   for (const e of events) {
     if (e.type === 'hit') {
-      const k = Math.min(1, e.speed / 20)
-      hiss(900 - k * 500, 0.1 + k * 0.16, 0.5 + k * 0.4)
-      tone(260 - k * 90, 55, 0.12 + k * 0.2, 0.35 + k * 0.25)
-      tone(1250, 900, 0.16, 0.07, 'square') // 金属音
+      if (e.tier === undefined) {
+        const k = Math.min(1, e.speed / 20)
+        hiss(900 - k * 500, 0.1 + k * 0.16, 0.5 + k * 0.4)
+        tone(260 - k * 90, 55, 0.12 + k * 0.2, 0.35 + k * 0.25)
+        tone(1250, 900, 0.16, 0.07, 'square') // 金属音
+      } else impact(kinds[1 - e.who], e.tier, e.chain ?? 1, !!e.fatal)
     } else if (e.type === 'swing') {
       hiss(1700, 0.09, 0.16)
       if (e.move === 'side' || e.move === 'up') tone(2100, 3200, 0.12, 0.04) // 刃の音
@@ -145,6 +185,9 @@ export function play(events: GameEvent[], kinds: [KindName, KindName]) {
       } else if (e.kind === 'wall' || e.kind === 'wave') boom(0.3)
       else if (e.kind === 'trap' || e.kind === 'clone') tone(420, 900, 0.3, 0.14, 'sine')
       else if (e.kind === 'hammer') hiss(200, 0.7, 0.5, 0, 1800)
+    } else if (e.type === 'chase') {
+      hiss(700, 0.32, 0.45, 0, 4600)
+      tone(180, 720, 0.24, 0.16, 'sawtooth')
     } else if (e.type === 'dodge') hiss(900, 0.16, 0.2)
     else if (e.type === 'jump') tone(280, 560, 0.1, 0.12)
     else if (e.type === 'block') tone(720, 520, 0.1, 0.16, 'square')

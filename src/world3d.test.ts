@@ -12,7 +12,7 @@ const KINDS: KindName[] = ['guren', 'gougan', 'shigure', 'hayate', 'yugen']
 function camera(w: number, h: number, range: 'near' | 'mid' | 'far') {
   return Object.assign(Object.create(World3D.prototype), {
     camera: new T.PerspectiveCamera(52, w / h, 12, 14000), eye: new T.Vector3(), look: new T.Vector3(),
-    yaw: 0, pitch: 0.3, shake: 0, pull: 0, w, h, tops: [], lock: true, range, fx: { clear() {} },
+    yaw: 0, pitch: 0.3, shake: 0, pull: 0, punch: 0, fatal: 0, w, h, tops: [], lock: true, range, fx: { clear() {} },
   })
 }
 

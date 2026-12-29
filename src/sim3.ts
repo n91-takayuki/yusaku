@@ -3,7 +3,7 @@
 // 座標：x と z が床、y は 2D と同じで上がマイナス。向き yaw は (sin, cos) が前
 import { KINDS, move, type KindName } from './kinds'
 import type { Move, MoveName } from './moves'
-import { BLAZE, CUTIN, GAIN, ULT, fighter, FULL_CHARGE, idle, KEYS, launchSpeed, POWER, RULES, set, type Fighter, type Input, type Platform, type Shot, type ShotKind, type World } from './sim'
+import { BLAZE, CUTIN, ULT, fighter, FULL_CHARGE, idle, KEYS, launchSpeed, POWER, RULES, set, type Fighter, type Input, type Platform, type Shot, type ShotKind, type World } from './sim'
 import type { StageName } from './stages'
 
 export const ARENA = 830 // 床の広さの半分
@@ -15,12 +15,17 @@ export interface Fighter3 extends Fighter {
   z: number
   vz: number
   yaw: number
+  chain?: number // 続けて当てている数
+  chainLeft?: number // 連撃がとぎれるまで
+  chase?: number // 追撃ダッシュを出せる残り
+  tired?: number // 高いダメージで飛ばされ、床へ戻りにくい残り
 }
 export interface Shot3 extends Shot {
   z: number
   vz: number
   yaw: number
   ring?: number // 広がる衝撃波の半径
+  from?: MoveName // どの技から出たか
 }
 export interface World3 extends Omit<World, 'fighters' | 'shots'> {
   fighters: [Fighter3, Fighter3]
@@ -43,9 +48,33 @@ export type Way = 'none' | 'front' | 'back' | 'side'
 export const idle3 = (cam = 0): Input3 => ({ ...idle(), cam })
 
 /** 3D だけの威力の調整。自由に動ける分、離れて戦うキャラは当てにくい */
-const TUNE: Record<KindName, number> = { guren: 0.97, gougan: 0.97, shigure: 1.06, hayate: 0.9, yugen: 1.5 }
+const TUNE: Record<KindName, number> = { guren: 0.86, gougan: 0.87, shigure: 1.19, hayate: 0.79, yugen: 1.45 }
 
-const SOAK: Partial<Record<KindName, number>> = { gougan: 0.72, yugen: 0.84 }
+/** 端での横の飛びの上乗せと、120%以上への奥義の飛ばす力 */
+const GAIN3 = { hit: 1.33, hurt: 0.14 } // 奥義ゲージのたまり方
+const EDGE = 0.2
+const ULTRA = 1.8
+
+/** 矢の通りにくさ */
+const SOAK: Partial<Record<KindName, number>> = { gougan: 0.72, yugen: 0.84, guren: 0.9 }
+
+/** 撃破を狙える「わざ」。ダメージのたまった相手ほど、飛ばす力がこの倍率に近づく */
+export const FINISH: Record<KindName, Partial<Record<MoveName, number>>> = {
+  guren: { riposte: 1.5, rush: 1.45, burst: 1.5, rise: 1.25 },
+  gougan: { throw: 1.45, burst: 1.4, rise: 1.45 },
+  shigure: { steam: 1.9, burst: 1.7, rush: 1.7 },
+  hayate: { rush: 1.5, burst: 1.5, steam: 1.6 },
+  yugen: { burst: 1.45, steam: 1.7 },
+}
+/** 通常技の、とどめの力。多すぎる決まり手をここで抑える */
+const PLAIN: Partial<Record<MoveName, number>> = { side: 0.82, airUp: 0.84 }
+/** 床の端への近さ。0 が中央、1 が端 */
+export const edgeOf = (f: { x: number; z: number }) => Math.max(0, Math.min(1, (Math.max(Math.abs(f.x), Math.abs(f.z)) / ARENA - 0.45) / 0.5))
+/** 撃破を狙える相手か。端に近いほど、低いダメージから狙える */
+export const ripe = (f: Fighter3) => f.state !== 'gone' && f.damage >= 105 - edgeOf(f) * 25
+/** 弱・中・強の境目（飛ぶ速さ） */
+export const TIERS = [15, 31] as const
+export const CHASE = { window: 46, speed: 38, length: 24 }
 
 /** 舞台ごとの足場。床から跳べる高さと、足場を伝って登る高さを混ぜる */
 const TOPS: Record<StageName, Top[]> = {
@@ -165,6 +194,15 @@ function act(w: World3, who: number, input: Input3): boolean {
 
 function evade(w: World3, who: number, x: number, z: number) {
   const f = w.fighters[who]
+  const foe = w.fighters[1 - who]
+  if ((f.chase ?? 0) > 0 && foe.state === 'hurt' && gap(f, foe) > 90) {
+    f.buffer.dodge = f.chase = 0
+    f.dodgeCool = 40
+    f.safe = Math.max(f.safe, 6)
+    set(f, 'dodge', CHASE.length)
+    w.events.push({ type: 'chase', x: f.x, y: f.y, z: f.z, who })
+    return
+  }
   f.buffer.dodge = 0
   const speed = f.ground ? 18 : 14
   f.vx = x * speed
@@ -184,7 +222,7 @@ function release(w: World3, who: number, m: Move) {
   const foe = w.fighters[1 - who]
   const [sx, sz] = [Math.sin(f.yaw), Math.cos(f.yaw)]
   const put = (kind: ShotKind, ahead: number, y: number, more: Partial<Shot3>) => {
-    const s: Shot3 = { kind, x: f.x + sx * ahead, z: f.z + sz * ahead, y, vx: 0, vy: 0, vz: 0, yaw: f.yaw, gravity: 0, w: 20, h: 20, age: 0, life: 60, owner: who, move: m, power: f.power, ...more }
+    const s: Shot3 = { kind, x: f.x + sx * ahead, z: f.z + sz * ahead, y, vx: 0, vy: 0, vz: 0, yaw: f.yaw, gravity: 0, w: 20, h: 20, age: 0, life: 60, owner: who, move: m, power: f.power, from: f.move, ...more }
     w.shots.push(s)
     if (s.age === 0) w.events.push({ type: 'spawn', kind, x: s.x, y: s.y, z: s.z, who })
   }
@@ -277,14 +315,14 @@ function control(w: World3, who: number, input: Input3) {
   switch (f.state) {
     case 'free':
     case 'helpless':
-      want = (f.ground ? k.run : k.air) * quick
+      want = (f.ground ? k.run : k.air * ((f.tired ?? 0) > 0 ? 0.62 : 1)) * quick
       if (f.state === 'helpless') {
         if (f.ground) set(f, 'free')
         break
       }
       if (moving) f.yaw = turn(f.yaw, Math.atan2(mx, mz), f.ground ? 0.26 : 0.12)
       if (act(w, who, input)) break
-      if (f.buffer.dodge > 0 && f.dodgeCool <= 0 && (f.ground || !f.airDodge)) evade(w, who, moving ? mx : -sx * 0.8, moving ? mz : -sz * 0.8)
+      if (f.buffer.dodge > 0 && ((f.chase ?? 0) > 0 || (f.dodgeCool <= 0 && (f.ground || !f.airDodge)))) evade(w, who, moving ? mx : -sx * 0.8, moving ? mz : -sz * 0.8)
       else if (f.buffer.jump > 0 && (f.ground || f.jumps > 0)) {
         if (!f.ground) f.jumps--
         f.buffer.jump = 0
@@ -304,6 +342,28 @@ function control(w: World3, who: number, input: Input3) {
       break
     case 'dodge':
       grip = 0.05
+      if (f.length === CHASE.length) {
+        // 追撃ダッシュ：飛んでいく相手に、空中まで追いつく
+        const [ax, ay, az] = [foe.x - f.x, foe.y - f.y, foe.z - f.z]
+        const far = Math.hypot(ax, ay, az)
+        const inside = Math.max(Math.abs(f.x), Math.abs(f.z)) < ARENA + 60
+        if (far < 105 || !inside || foe.state === 'gone') {
+          f.vx = f.vx * 0.3 + foe.vx * 0.5
+          f.vz = f.vz * 0.3 + foe.vz * 0.5
+          f.vy = Math.max(-9, Math.min(1, foe.vy * 0.6))
+          if (!inside) f.vx = f.vz = 0
+          f.jumps = Math.max(1, f.jumps)
+          f.airSpecial = false
+          set(f, 'free')
+          break
+        }
+        want = null
+        f.yaw = angleTo(f, foe)
+        f.vx = (ax / far) * CHASE.speed
+        f.vz = (az / far) * CHASE.speed
+        f.vy = (ay / far) * CHASE.speed
+        if (ay < -10) f.ground = null
+      }
       if (f.t >= f.length) set(f, 'free')
       break
     case 'charge': {
@@ -338,7 +398,7 @@ function control(w: World3, who: number, input: Input3) {
         if (f.t < m.start) f.vy = Math.min(f.vy, 1)
         if (f.t === m.start) {
           f.ground = null
-          f.vy = -m.lift!
+          f.vy = -m.lift! * ((f.tired ?? 0) > 0 ? 0.86 : 1)
         }
       } else if (f.ground && live && ['jab', 'side'].includes(f.move) && gap(f, foe) > 80 && !m.spawn) {
         // 踏み込んで斬る
@@ -371,7 +431,7 @@ function control(w: World3, who: number, input: Input3) {
         w.events.push({ type: 'dodge', x: f.x, y: f.y, z: f.z, who })
       }
       if (f.move === 'rush' && f.kind === 'guren' && live && f.ground && f.t % 4 === 0)
-        w.shots.push({ kind: 'fire', x: f.x - sx * 30, z: f.z - sz * 30, y: f.y - 14, vx: 0, vy: 0, vz: 0, yaw: 0, gravity: 0, w: 26, h: 20, age: 0, life: 90, owner: who, move: { ...m, damage: 1.5, kb: 2.5, grow: 0.5, angle: 80 }, power: 1 })
+        w.shots.push({ kind: 'fire', x: f.x - sx * 30, z: f.z - sz * 30, y: f.y - 14, vx: 0, vy: 0, vz: 0, yaw: 0, gravity: 0, w: 26, h: 20, age: 0, life: 90, owner: who, move: { ...m, damage: 1.5, kb: 2.5, grow: 0.5, angle: 80 }, power: 1, from: 'rush' })
       if (f.move === 'throw') {
         want = 0
         if (foe.state === 'held') {
@@ -382,7 +442,7 @@ function control(w: World3, who: number, input: Input3) {
           foe.vx = foe.vy = foe.vz = 0
           if (f.t >= m.start) {
             set(foe, 'free')
-            strike(w, 1 - who, m, 1, sx, sz)
+            strike(w, 1 - who, m, 1, sx, sz, 'throw')
           }
         }
       }
@@ -392,6 +452,11 @@ function control(w: World3, who: number, input: Input3) {
         f.vz *= 0.6
         f.vy = m.dive
         if (f.t === m.start + m.active) f.hit = false
+        break
+      }
+      // 当てたあとは、すきを消して追撃ダッシュへつなげる
+      if (f.hit && (f.chase ?? 0) > 0 && f.buffer.dodge > 0 && f.move !== 'ult' && foe.state === 'hurt') {
+        evade(w, who, 0, 0)
         break
       }
       if (f.t >= m.start + m.active + m.end) set(f, f.move === 'rise' && !f.ground && !m.drift ? 'helpless' : 'free')
@@ -422,6 +487,9 @@ function control(w: World3, who: number, input: Input3) {
   }
   if (f.state !== 'shield') f.shield = Math.min(50, f.shield + 0.08)
   for (const key of ['safe', 'cool', 'dodgeCool'] as const) if (f[key] > 0) f[key]--
+  if ((f.chainLeft ?? 0) > 0 && --f.chainLeft! === 0) f.chain = 0
+  if ((f.chase ?? 0) > 0) f.chase!--
+  if ((f.tired ?? 0) > 0) f.tired!--
   f.t++
   f.prev = { ...input }
 }
@@ -476,7 +544,7 @@ function crack(w: World3, who: number) {
 }
 
 /** (dx, dz) は飛ばす向き */
-function strike(w: World3, who: number, m: Move, power: number, dx: number, dz: number) {
+function strike(w: World3, who: number, m: Move, power: number, dx: number, dz: number, by: MoveName) {
   const f = w.fighters[who]
   const from = w.fighters[1 - who]
   const damage = m.damage * power * TUNE[from.kind]
@@ -484,6 +552,7 @@ function strike(w: World3, who: number, m: Move, power: number, dx: number, dz: 
   const size = Math.hypot(dx, dz) || 1
   dx /= size
   dz /= size
+  const ultra = !!m.free
   if (f.state === 'attack') {
     const own = move(f.kind, f.move)
     const live = f.t < own.start + own.active
@@ -515,26 +584,57 @@ function strike(w: World3, who: number, m: Move, power: number, dx: number, dz: 
   f.damage = Math.min(999, f.damage + dealt)
   // 開始45秒までは、奥義ゲージが満タンにならない
   const full = w.sudden || w.time < (RULES.seconds - 45) * 60 ? 100 : 99
-  if (!m.free) from.gauge = Math.max(from.gauge, Math.min(full, from.gauge + damage * GAIN.hit))
-  f.gauge = Math.max(f.gauge, Math.min(full, f.gauge + damage * GAIN.hurt))
+  if (!m.free) from.gauge = Math.max(from.gauge, Math.min(full, from.gauge + damage * GAIN3.hit))
+  f.gauge = Math.max(f.gauge, Math.min(full, f.gauge + damage * GAIN3.hurt))
   // 疾風は手数が多いので、3D では飛ばす力を少し抑える
-  const speed = ((launchSpeed(m.kb, m.grow, f.damage, power) * 2) / (1 + KINDS[f.kind].weight)) * (from.kind === 'hayate' ? 0.84 : 1) * (m.grow > 0 ? SCALE.launch : 1) * (m.free && m.grow > 0 ? ULT.launch : 1)
+  // 端に追いつめて外へ飛ばすほど、強く飛ぶ
+  const outward = Math.abs(f.x) > Math.abs(f.z) ? dx * Math.sign(f.x) : dz * Math.sign(f.z)
+  const corner = 1 + edgeOf(f) * Math.max(0, outward) * EDGE
+  const late = Math.max(0, Math.min(1, (f.damage - 70) / 55))
+  const kill = m.grow > 0 && !ultra ? 1 + ((FINISH[from.kind][by] ?? PLAIN[by] ?? 1) - 1) * late : 1
+  // 奥義は、120%をこえた相手には決め手になる
+  const last = ultra && m.grow > 0 ? ULT.launch + (ULTRA - ULT.launch) * Math.max(0, Math.min(1, (f.damage - 96) / 24)) : 1
+  const speed = kill * ((launchSpeed(m.kb, m.grow, f.damage, power) * 2) / (1 + KINDS[f.kind].weight)) * (from.kind === 'hayate' ? 0.84 : 1) * (m.grow > 0 ? SCALE.launch : 1) * last
   let angle = (m.angle * Math.PI) / 180
   if (angle < 0 && f.ground) angle = -angle
   // 広い床では、上より横へ飛ばすほうを強くする
-  const flat = Math.cos(angle) * speed * (m.grow > 0 ? 1.22 : 1)
+  const flat = Math.cos(angle) * speed * (m.grow > 0 ? 1.22 * corner : 1)
   f.vx = dx * flat
   f.vz = dz * flat
   f.vy = -Math.sin(angle) * speed
   if (f.vy < 0) f.ground = null
   f.yaw = Math.atan2(-dx, -dz)
   set(f, 'hurt', Math.round(8 + speed * 1.7))
-  w.freeze = Math.min(14, Math.round(3 + speed * 0.4))
-  w.events.push({ type: 'hit', ...at, damage: dealt, speed, who })
+  const tier = speed < TIERS[0] ? 0 : speed < TIERS[1] ? 1 : 2
+  const fatal = tier > 0 && flies(f)
+  // 弱は軽く、強は一瞬止めてから、一気に飛ばす
+  w.freeze = fatal ? 30 : [2, 7, 16][tier]
+  if (f.damage >= 90 && tier > 0) f.tired = 110
+  from.chain = (from.chainLeft ?? 0) > 0 ? (from.chain ?? 0) + 1 : 1
+  from.chainLeft = 70
+  f.chain = f.chainLeft = 0
+  if (tier > 0 && !ultra) from.chase = CHASE.window + w.freeze
+  w.events.push({ type: 'hit', ...at, damage: dealt, speed, who, by, tier, chain: from.chain, fatal })
   if (m.free && speed > 9) {
     w.freeze = 24
     w.events.push({ type: 'finish', ...at, who })
   }
+}
+
+/** このまま飛ぶと、撃破になるか */
+function flies(f: Fighter3) {
+  let { x, y, z, vx, vy, vz } = f
+  for (let t = 0; t < f.length; t++) {
+    vx *= 0.983
+    vz *= 0.983
+    vy += 0.45
+    x += vx
+    y += vy
+    z += vz
+    if (Math.hypot(x, z) > BLAST3.side || y < BLAST3.top) return true
+    if (vy > 0 && y >= 0 && onRoof({ x, z }, 10)) return false
+  }
+  return false
 }
 
 const hittable = (f: Fighter3) => f.state !== 'gone' && f.state !== 'held' && f.safe <= 0
@@ -580,12 +680,14 @@ function collide(w: World3) {
       const k = f.t - m.start
       if (k % m.multi) return
       if (k + m.multi < m.active) {
-        hits.push(() => strike(w, 1 - who, { ...m, kb: 2.6, grow: 0, angle: 78 }, power, dx, dz))
+        const by = f.move
+        hits.push(() => strike(w, 1 - who, { ...m, kb: 2.6, grow: 0, angle: 78 }, power, dx, dz, by))
         return
       }
     }
     f.hit = true
-    hits.push(() => strike(w, 1 - who, m, power, dx, dz))
+    const by = f.move
+    hits.push(() => strike(w, 1 - who, m, power, dx, dz, by))
   })
 
   const walls = w.shots.filter((s) => s.kind === 'wall' && s.age > 4)
@@ -637,8 +739,8 @@ function collide(w: World3) {
       w.freeze = 10
       w.events.push({ type: 'slam', x: s.x, y: 0, z: s.z, who: s.owner })
       if (hittable(foe)) {
-        if (d < s.w && foe.y > -260) hits.push(() => strike(w, target, s.move, 1, dx, dz))
-        else if (foe.ground && !foe.ground.thin) hits.push(() => strike(w, target, { ...s.move, damage: 13, kb: 7, grow: 5 }, 1, dx, dz))
+        if (d < s.w && foe.y > -260) hits.push(() => strike(w, target, s.move, 1, dx, dz, 'ult'))
+        else if (foe.ground && !foe.ground.thin) hits.push(() => strike(w, target, { ...s.move, damage: 13, kb: 7, grow: 5 }, 1, dx, dz, 'ult'))
       }
       return true
     }
@@ -647,7 +749,7 @@ function collide(w: World3) {
       // 床を伝わって広がる輪。跳べばよけられる
       s.ring += 12
       if (hittable(foe) && foe.y > s.y - 26 && foe.y < s.y + 60 && Math.abs(d - s.ring) < s.w + 14) {
-        hits.push(() => strike(w, target, s.move, s.power, dx, dz))
+        hits.push(() => strike(w, target, s.move, s.power, dx, dz, s.from ?? 'burst'))
         s.spent = true
       }
       return s.age < s.life
@@ -669,12 +771,12 @@ function collide(w: World3) {
       if (s.every) {
         const last = s.age + s.every >= s.life - (s.kind === 'tornado' ? s.life * 0.45 : 0)
         const m = last ? { ...s.move, damage: s.move.damage * (s.kind === 'gale' ? 4 : 2.2) } : { ...s.move, kb: 2.6, grow: 0, angle: 84 }
-        hits.push(() => strike(w, target, m, s.power, kx, kz))
+        hits.push(() => strike(w, target, m, s.power, kx, kz, s.from ?? 'burst'))
         return !(last && s.kind === 'tornado')
       }
       // 矢は、岩の体の剛巌と、煙の体の幽玄には通りにくい
       const soak = fast ? (SOAK[foe.kind] ?? 1) : 1
-      hits.push(() => strike(w, target, soak === 1 ? s.move : { ...s.move, damage: s.move.damage * soak, kb: s.move.kb * soak, grow: s.move.grow * soak }, s.power, kx, kz))
+      hits.push(() => strike(w, target, soak === 1 ? s.move : { ...s.move, damage: s.move.damage * soak, kb: s.move.kb * soak, grow: s.move.grow * soak }, s.power, kx, kz, s.from ?? 'burst'))
       if (!['wall', 'spear', 'tessen', 'maw'].includes(s.kind)) return false
       s.spent = true
       return true
