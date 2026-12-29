@@ -19,7 +19,9 @@
 | `src/model3d.ts` / `src/world3d.ts` / `src/fx3d.ts` | 3D のキャラ / 舞台とカメラ / 技の光 |
 | `src/ownsong.ts` | 自分の曲を端末の中で流す |
 | `src/draw.ts` | 屋根、背景、技と奥義の演出 |
-| `src/sound.ts` / `src/music.ts` | 効果音 / BGM（オリジナル曲） |
+| `src/triumph3d.ts` / `src/show.ts` | 3D の勝利・敗北の画面 / その時刻 |
+| `src/sound.ts` / `src/music.ts` | 効果音 / 曲の切り替え |
+| `src/battle.ts` / `src/orchestra.ts` | 戦闘曲 / 楽器と、ほかの曲 |
 
 PC では、矢印キー / WASD で移動、スペースでジャンプ、J でこうげき、K でわざ、L でガード、O で回避、I で奥義、U で注目（3D）。
 
