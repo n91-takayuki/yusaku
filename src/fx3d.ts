@@ -44,6 +44,8 @@ export class Effects {
   private geo = { ring: new T.RingGeometry(0.84, 1, 56), slash: crescent(2.9), pillar: new T.CylinderGeometry(1, 1, 1, 28, 1, true) }
   private lamp = new T.PointLight('#fff', 0, 1100, 0.5)
   private c = new T.Color()
+  /** 1 より大きいと、光がにじむ */
+  heat = 1
   private mat = new T.Matrix4()
 
   constructor() {
@@ -61,7 +63,7 @@ export class Effects {
     this.next = (this.next + 1) % MAX
     this.p.set([x, y, z, vx, vy, vz, life, size * 0.72], i * 8)
     this.weight[i] = weight
-    this.dots.setColorAt(i, this.c.set(color))
+    this.dots.setColorAt(i, this.c.set(color).multiplyScalar(this.heat))
     if (this.dots.instanceColor) this.dots.instanceColor.needsUpdate = true
   }
 
@@ -93,7 +95,7 @@ export class Effects {
       o.add(mesh)
       s = { o, m, life: 0, max: 1, size: 1, kind, spin: 0 }
     }
-    s.m.color.set(color)
+    s.m.color.set(color).multiplyScalar(this.heat)
     Object.assign(s, { life, max: life, size, spin: 0 })
     s.o.rotation.set(0, 0, 0)
     s.o.children[0].rotation.set(0, 0, 0)

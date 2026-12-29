@@ -1,14 +1,27 @@
 // 武者の立体モデル。関節の位置は 2D の絵（warriors.ts）と同じ計算で決める
 import * as T from 'three'
 import type { KindName } from './kinds'
+import { matter, smoothBlock, type Stuff } from './look3d'
 import { BUILD, REST, type Pose, type Skin } from './warriors'
 
 const INK = '#17101f'
 const steps = new T.DataTexture(new Uint8Array([120, 200, 255]), 3, 1, T.RedFormat)
 steps.needsUpdate = true
 
-export const toon = (color: string, glow = 0) =>
-  new T.MeshToonMaterial({ color, gradientMap: steps, emissive: color, emissiveIntensity: glow, side: T.DoubleSide })
+let fine = false
+/** この中で作るものは、輪郭線をなくし、質感のある材質にする */
+export function finely<R>(on: boolean, work: () => R): R {
+  const before = fine
+  fine = on
+  try {
+    return work()
+  } finally {
+    fine = before
+  }
+}
+export const toon = (color: string, glow = 0, stuff: Stuff = 'metal', repeat = 0): T.MeshToonMaterial | T.MeshStandardMaterial =>
+  // 光る所は 1 を超える明るさにして、にじませる
+  fine ? matter(color, stuff, glow > 0.4 ? glow * 2.6 : glow * 0.4, repeat) : new T.MeshToonMaterial({ color, gradientMap: steps, emissive: color, emissiveIntensity: glow, side: T.DoubleSide })
 
 // 輪郭線：裏返した面を、画面上で少しふくらませる
 const outline = new T.ShaderMaterial({
@@ -26,7 +39,8 @@ export function solid(geometry: T.BufferGeometry, material: T.Material, x = 0, y
   const m = new T.Mesh(geometry, material)
   m.position.set(x, y, z)
   m.castShadow = true
-  if (line) {
+  m.receiveShadow = fine
+  if (line && !fine) {
     const edge = new T.Mesh(geometry, outline)
     edge.raycast = () => {}
     m.add(edge)
@@ -35,7 +49,8 @@ export function solid(geometry: T.BufferGeometry, material: T.Material, x = 0, y
 }
 
 /** 角を少し丸めた箱。輪郭線がきれいにつながる */
-export function block(w: number, h: number, d: number, taper = 1) {
+export function block(w: number, h: number, d: number, taper = 1): T.BufferGeometry {
+  if (fine) return smoothBlock(w, h, d, taper)
   const g = new T.BoxGeometry(w, h, d, 2, 2, 2)
   const p = g.attributes.position
   const n = g.attributes.normal
@@ -47,8 +62,8 @@ export function block(w: number, h: number, d: number, taper = 1) {
   }
   return g
 }
-const cyl = (a: number, b: number, h: number, n = 16) => new T.CylinderGeometry(a, b, h, n)
-const ball = (r: number) => new T.SphereGeometry(r, 18, 14)
+const cyl = (a: number, b: number, h: number, n = 16) => new T.CylinderGeometry(a, b, h, fine ? Math.max(n, 28) : n)
+const ball = (r: number) => new T.SphereGeometry(r, fine ? 28 : 18, fine ? 20 : 14)
 
 /** 扇の面。z 方向に少し厚みを持つ */
 export function fanShape(r: number, from: number, to: number, depth = 3) {
@@ -117,7 +132,7 @@ class Ribbon {
   constructor(root: T.Object3D, color: string, private length: number, private width: number, private lag: number) {
     const g = new T.PlaneGeometry(1, 1, 7, 1)
     this.p = g.attributes.position as T.BufferAttribute
-    this.mesh = new T.Mesh(g, toon(color, 0.12))
+    this.mesh = new T.Mesh(g, toon(color, 0.12, 'cloth', 3))
     this.mesh.castShadow = true
     this.mesh.frustumCulled = false
     root.add(this.mesh)
@@ -143,8 +158,8 @@ export function weapon3d(kind: KindName, s: Skin) {
   const g = new T.Group()
   const parts: Record<string, T.Object3D> = {}
   const gold = toon(s.gold, 0.1)
-  const dark = toon(s.dark)
-  const steel = toon('#f1f3f6', 0.15)
+  const dark = toon(s.dark, 0, 'cloth')
+  const steel = toon('#f1f3f6', 0.15, 'steel')
   const along = (m: T.Mesh) => {
     m.rotation.z = Math.PI / 2
     return m
@@ -202,7 +217,7 @@ export function weapon3d(kind: KindName, s: Skin) {
   }
   const matrix = new T.Matrix4()
   const update = (power: number, time: number) => {
-    if (parts.glow) ((parts.glow as T.Mesh).material as T.MeshToonMaterial).emissiveIntensity = 0.3 + power
+    if (parts.glow) ((parts.glow as T.Mesh).material as T.MeshStandardMaterial).emissiveIntensity = 0.3 + power
     if (parts.string) {
       const p = (parts.string as T.Line).geometry.attributes.position
       p.setX(1, -12 - power * 18)
@@ -229,7 +244,7 @@ export function weapon3d(kind: KindName, s: Skin) {
 }
 
 function face(head: T.Group, s: Skin, z = 0) {
-  head.add(solid(ball(16), toon(INK), 1, 0, 0))
+  head.add(solid(ball(16), toon(INK, 0, 'dark'), 1, 0, 0))
   const eyes = new T.Group()
   for (const side of [-1, 1]) {
     // 左右の目。顔の正面（+x）につける
@@ -332,7 +347,7 @@ export class Warrior3D {
   private ribbons: Ribbon[] = []
   private skirt = new T.Group()
   private robe?: T.Mesh
-  private lit: { m: T.MeshToonMaterial; color: T.Color; glow: number }[] = []
+  private lit: { m: T.MeshToonMaterial | T.MeshStandardMaterial; color: T.Color; glow: number }[] = []
   private shining = false
 
   constructor(readonly kind: KindName, s: Skin) {
@@ -341,7 +356,7 @@ export class Warrior3D {
     const dark = toon(s.dark)
     const light = toon(s.light)
     const gold = toon(s.gold, 0.1)
-    const cloth = toon(s.cloth)
+    const cloth = toon(s.cloth, 0, 'cloth')
     this.root.add(this.body)
     this.body.position.y = 48
     const inner = new T.Group()
@@ -403,7 +418,7 @@ export class Warrior3D {
     this.legs = [new Limb(inner, cloth, main, b.limb * 0.68), new Limb(inner, dark, main, b.limb * 0.68)]
     this.feet = [solid(block(21, 9, 13), dark), solid(block(21, 9, 13), dark)]
     this.arms = [new Limb(inner, main, dark, b.limb * 0.56), new Limb(inner, dark, dark, b.limb * 0.56)]
-    this.hands = [solid(ball(b.limb * 0.72 + 1), toon(INK)), solid(ball(b.limb * 0.72 + 1), toon(INK))]
+    this.hands = [solid(ball(b.limb * 0.72 + 1), toon(INK, 0, 'dark')), solid(ball(b.limb * 0.72 + 1), toon(INK, 0, 'dark'))]
     this.weapon = weapon3d(kind, s)
     inner.add(...this.feet, ...this.hands, this.weapon.group)
     if (kind === 'hayate') {
@@ -417,7 +432,7 @@ export class Warrior3D {
 
     this.root.traverse((o) => {
       const m = (o as T.Mesh).material
-      if (m instanceof T.MeshToonMaterial && !this.lit.some((l) => l.m === m)) this.lit.push({ m, color: m.emissive.clone(), glow: m.emissiveIntensity })
+      if ((m instanceof T.MeshToonMaterial || m instanceof T.MeshStandardMaterial) && !this.lit.some((l) => l.m === m)) this.lit.push({ m, color: m.emissive.clone(), glow: m.emissiveIntensity })
     })
   }
 
@@ -509,7 +524,7 @@ export class Warrior3D {
     this.root.traverse((o) => {
       const m = o as T.Mesh
       if (m.geometry && m.geometry !== rod && m.geometry !== joint) m.geometry.dispose()
-      if (m.material instanceof T.MeshToonMaterial) m.material.dispose()
+      if (m.material instanceof T.MeshToonMaterial || m.material instanceof T.MeshStandardMaterial) m.material.dispose()
     })
   }
 }

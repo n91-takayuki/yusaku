@@ -2,7 +2,8 @@
 import * as T from 'three'
 import { Effects } from './fx3d'
 import { KINDS, move, type KindName } from './kinds'
-import { fanShape, solid, toon, block, Warrior3D, weapon3d } from './model3d'
+import { Finish, reflection, rim } from './look3d'
+import { block, fanShape, finely, solid, toon, Warrior3D, weapon3d } from './model3d'
 import { SCENERY } from './scenery'
 import { ARENA, type Fighter3, type Shot3, type World3 } from './sim3'
 import type { GameEvent } from './sim'
@@ -54,6 +55,10 @@ export class World3D {
   private w = 1
   private h = 1
   private dark = 0
+  /** 質感のある見た目。まず夕焼け城と紅蓮だけに使う */
+  private fine = false
+  private finish?: Finish
+  private env?: T.Texture
   private sharp = Math.min(devicePixelRatio, 1.6)
   private last = 0
   private slow = 0
@@ -78,6 +83,7 @@ export class World3D {
     this.h = this.canvas.clientHeight || 1
     this.gl.setPixelRatio(this.sharp)
     this.gl.setSize(this.w, this.h, false)
+    this.finish?.size(Math.round(this.w * this.sharp), Math.round(this.h * this.sharp))
   }
 
   private drop(o: T.Object3D) {
@@ -87,6 +93,30 @@ export class World3D {
 
   private build(stage: StageName, w: World3) {
     this.stage = stage
+    this.fine = stage === 'dusk'
+    // 見た目の作りが変わるので、キャラも作り直す
+    this.people.forEach((p) => p?.root.removeFromParent())
+    this.shadows.forEach((p) => p?.root.removeFromParent())
+    this.people = []
+    this.shadows = []
+    if (this.fine) {
+      this.finish ??= new Finish()
+      this.env ??= reflection(this.gl, SCENERY.dusk.sky, '#ffd9a0')
+      this.scene.environment = this.env
+      this.scene.environmentIntensity = 0.75
+      rim.color.value.set('#ffa04e')
+      // 日はうしろの低い所から差す。影が手前へ長く伸びる
+      this.sun.position.set(-330, 640, 1050)
+      this.resize()
+    } else {
+      this.scene.environment = null
+      this.sun.position.set(-420, 900, 620)
+    }
+    this.fx.heat = this.fine ? 1.9 : 1
+    finely(this.fine, () => this.scenery(stage, w))
+  }
+
+  private scenery(stage: StageName, w: World3) {
     for (const c of [...this.set.children]) this.drop(c)
     this.weather = undefined
     this.tops = []
@@ -114,7 +144,7 @@ export class World3D {
     this.scene.background = new T.Color(t.sky[3])
     this.scene.fog = new T.Fog(t.sky[2], 2400, 8000)
 
-    const orb = new T.Mesh(new T.CircleGeometry(t.orbAt[2] * 6, 48), new T.MeshBasicMaterial({ color: t.orb, fog: false }))
+    const orb = new T.Mesh(new T.CircleGeometry(t.orbAt[2] * 6, 48), new T.MeshBasicMaterial({ color: new T.Color(t.orb).multiplyScalar(this.fine ? 2.1 : 1), fog: false }))
     orb.position.set(-900, stage === 'dusk' ? 900 : 2600, 7600)
     orb.lookAt(0, 0, 0)
     s.add(orb)
@@ -133,7 +163,8 @@ export class World3D {
       s.add(cloud)
     }
 
-    const matte = (color: string) => new T.MeshToonMaterial({ color })
+    const matte = (color: string) => (this.fine ? new T.MeshStandardMaterial({ color, roughness: 0.95 }) : new T.MeshToonMaterial({ color }))
+    const lampColor = (k: number) => new T.Color(t.lamp).multiplyScalar(this.fine ? k : 1)
     const place = (o: T.Object3D, a: number, d: number, y: number) => {
       o.position.set(Math.sin(a) * d, y, Math.cos(a) * d)
       o.rotation.y = a
@@ -157,7 +188,7 @@ export class World3D {
           o.add(cap)
         }
         for (const side of [0, 1, 2, 3]) {
-          const lit = new T.Mesh(new T.PlaneGeometry(size * k * 0.5, size * 0.16), new T.MeshBasicMaterial({ color: t.lamp }))
+          const lit = new T.Mesh(new T.PlaneGeometry(size * k * 0.5, size * 0.16), new T.MeshBasicMaterial({ color: lampColor(1.7) }))
           lit.position.set(Math.sin((side * Math.PI) / 2) * size * k * 0.505, i * size * 0.72, Math.cos((side * Math.PI) / 2) * size * k * 0.505)
           lit.rotation.y = (side * Math.PI) / 2
           o.add(lit)
@@ -209,12 +240,12 @@ export class World3D {
       m.receiveShadow = true
       return m
     }
-    const tile = toon(t.tile)
+    const tile = toon(t.tile, 0, 'stone', 8)
     s.add(flat(solid(block(wide + 40, 46, wide + 40), tile, 0, -34)))
-    s.add(flat(solid(block(wide + 10, 12, wide + 10), toon(t.cap), 0, -6)))
+    s.add(flat(solid(block(wide + 10, 12, wide + 10), toon(this.fine ? '#66788f' : t.cap, 0, 'stone', 12), 0, -6)))
     if (stage !== 'snow') {
       // 床板のすじと、中央の紋
-      const line = toon(t.tileLight)
+      const line = toon(t.tileLight, 0, 'stone', 6)
       for (let i = -9; i <= 9; i++) {
         const rib = flat(new T.Mesh(new T.BoxGeometry(5, 3, wide - 40), line))
         rib.position.set(i * 54, 0.2, 0)
@@ -229,7 +260,7 @@ export class World3D {
     }
     for (let i = 0; i < 4; i++) {
       // ふちの光る線。落ちるところが分かるようにする
-      const rim = new T.Mesh(new T.BoxGeometry(wide + 8, 5, 7), new T.MeshBasicMaterial({ color: t.lamp }))
+      const rim = new T.Mesh(new T.BoxGeometry(wide + 8, 5, 7), new T.MeshBasicMaterial({ color: lampColor(1.7) }))
       const a = (i * Math.PI) / 2
       rim.position.set(Math.sin(a) * ARENA, 3, Math.cos(a) * ARENA)
       rim.rotation.y = a
@@ -237,16 +268,16 @@ export class World3D {
       const eave = new T.Group()
       const tube = new T.CylinderGeometry(14, 14, 60, 10)
       tube.rotateX(Math.PI / 2)
-      const many = new T.InstancedMesh(tube, toon(t.tileLight), 26)
+      const many = new T.InstancedMesh(tube, toon(t.tileLight, 0, 'stone'), 26)
       const m4 = new T.Matrix4()
       for (let k = 0; k < 26; k++) many.setMatrixAt(k, m4.makeTranslation((k - 12.5) * 41, -60, ARENA + 6))
       eave.add(many)
       eave.rotation.y = a
       s.add(eave)
-      const post = toon(stage === 'lake' ? '#c23a2c' : t.beam)
+      const post = toon(stage === 'lake' ? '#c23a2c' : t.beam, 0, 'wood')
       const lamp = new T.Group()
       lamp.add(solid(new T.CylinderGeometry(9, 12, 170, 10), post, 0, 85))
-      lamp.add(solid(new T.SphereGeometry(32, 18, 14), toon(t.lamp, 0.8), 0, 192))
+      lamp.add(solid(new T.SphereGeometry(32, 18, 14), toon(t.lamp, 0.8, 'paper'), 0, 192))
       lamp.add(solid(new T.CylinderGeometry(17, 17, 9), toon(t.tileDark), 0, 224))
       const d = ARENA - 24
       lamp.position.set(i < 2 ? d : -d, 0, i % 2 ? d : -d)
@@ -255,7 +286,7 @@ export class World3D {
     // 屋上の下は、天守そのもの
     for (let i = 0; i < 3; i++) {
       const k = 0.86 + i * 0.13
-      s.add(solid(new T.BoxGeometry(wide * k * 0.86, 230, wide * k * 0.86), toon(t.base), 0, -170 - i * 330))
+      s.add(solid(new T.BoxGeometry(wide * k * 0.86, 230, wide * k * 0.86), toon(t.base, 0, 'wood', 4), 0, -170 - i * 330))
       const roof = solid(new T.CylinderGeometry(wide * k * 0.62, wide * k * 0.86, 120, 4), tile, 0, -340 - i * 330)
       roof.rotation.y = Math.PI / 4
       s.add(roof)
@@ -263,14 +294,14 @@ export class World3D {
     // 乗れる足場
     for (const p of w.tops) {
       const b = new T.Group()
-      b.add(flat(solid(block(p.half * 2, 18, p.half * 2), toon(t.board), 0, -9)))
+      b.add(flat(solid(block(p.half * 2, 18, p.half * 2), toon(t.board, 0, 'wood', 1), 0, -9)))
       if (stage === 'snow') b.add(flat(solid(block(p.half * 2 - 8, 8, p.half * 2 - 8), toon('#ffffff', 0.1))))
       for (const x of [-1, 1])
-        for (const z of [-1, 1]) b.add(solid(new T.CylinderGeometry(6, 7, -p.y, 8), toon(t.beam), x * (p.half - 14), p.y / 2 - 9, z * (p.half - 14)))
+        for (const z of [-1, 1]) b.add(solid(new T.CylinderGeometry(6, 7, -p.y, 8), toon(t.beam, 0, 'wood'), x * (p.half - 14), p.y / 2 - 9, z * (p.half - 14)))
       b.position.set(p.x, -p.y, p.z)
       s.add(b)
       const m = new Set<T.Material>()
-      b.traverse((o) => (o as T.Mesh).material instanceof T.MeshToonMaterial && m.add((o as T.Mesh).material as T.Material))
+      b.traverse((o) => (o as T.Mesh).material instanceof T.Material && !((o as T.Mesh).material instanceof T.ShaderMaterial) && m.add((o as T.Mesh).material as T.Material))
       for (const each of m) each.transparent = true
       this.tops.push({ o: b, m: [...m], x: p.x, y: -p.y, z: p.z, half: p.half })
     }
@@ -293,7 +324,7 @@ export class World3D {
       p?.root.removeFromParent()
       p?.dispose()
     }
-    const p = new Warrior3D(kind, skin)
+    const p = finely(this.fine && kind === 'guren', () => new Warrior3D(kind, skin))
     const g = skin.glow
     const shade = new Warrior3D(kind, { main: g, dark: g, light: g, cloth: g, gold: g, glow: g })
     shade.ghost(0.3)
@@ -623,9 +654,9 @@ export class World3D {
       if (this.lock && there && d > 40) {
         const to = Math.atan2(foe.x - me.x, foe.z - me.z)
         this.yaw += Math.atan2(Math.sin(to - this.yaw), Math.cos(to - this.yaw)) * 0.085
-        this.pitch += (0.27 - this.pitch) * 0.06
+        this.pitch += ((this.fine ? 0.44 : 0.27) - this.pitch) * 0.06
       }
-      const back = (this.w > this.h ? 330 : 430) + Math.min(110, d * 0.12)
+      const back = this.fine ? (this.w > this.h ? 250 : 350) + Math.min(330, d * 0.42) : (this.w > this.h ? 330 : 430) + Math.min(110, d * 0.12)
       const [s, c] = [Math.sin(this.yaw), Math.cos(this.yaw)]
       const flat = back * Math.cos(this.pitch)
       // 少し右にずらして、自分の背中で相手が隠れないようにする
@@ -841,7 +872,11 @@ export class World3D {
     const gap = now - this.last
     this.last = now
     if (gap < 400) this.slow = Math.max(0, this.slow + (gap > 22 ? 1 : -2))
-    if (this.slow > 50 && this.sharp > 0.8) {
+    if (this.slow > 50 && this.finish?.bloom && this.sharp < 1.1) {
+      // 次に、光のにじみを切る
+      this.finish.bloom = false
+      this.slow = 0
+    } else if (this.slow > 50 && this.sharp > 0.8) {
       // コマ落ちが続いたら、解像度を1段ずつ下げて動きを優先する
       this.sharp = Math.max(0.8, this.sharp - 0.3)
       this.slow = 0
@@ -850,8 +885,9 @@ export class World3D {
     const close = scene && scene.kind !== 'title' ? scene : undefined
     const kinds = w.fighters.map((f) => f.kind) as [KindName, KindName]
     this.dark += (Math.max(dark, close?.kind === 'cutin' ? 1 : 0) - this.dark) * 0.2
-    this.sun.intensity = 2.6 - this.dark * 1.5
-    this.fill.intensity = 1.5 - this.dark * 0.9
+    this.sun.intensity = (this.fine ? 4.2 : 2.6) - this.dark * (this.fine ? 2.4 : 1.5)
+    this.fill.intensity = (this.fine ? 0.75 : 1.5) - this.dark * (this.fine ? 0.3 : 0.9)
+    rim.power.value = 1.5 + this.dark
     const sky = this.set.getObjectByName('sky') as T.Mesh<T.BufferGeometry, T.MeshBasicMaterial> | undefined
     sky?.material.color.setScalar(1 - this.dark * 0.8)
 
@@ -938,7 +974,8 @@ export class World3D {
       this.eye.copy(keep[0])
       this.look.copy(keep[1])
     } else this.chase(w, still)
-    this.gl.render(this.scene, this.camera)
+    if (this.fine && this.finish) this.finish.render(this.gl, this.scene, this.camera)
+    else this.gl.render(this.scene, this.camera)
   }
 
   private calm = matchMedia('(prefers-reduced-motion: reduce)')
