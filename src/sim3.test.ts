@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Level } from './cpu'
+import { measure, report } from './balance'
 import { createCpu3 } from './cpu3'
 import { KINDS, type KindName } from './kinds'
 import { CUTIN } from './sim'
@@ -62,48 +63,33 @@ test('奥義は全員、演出のあと当たる', () => {
     run(w, 1, { ult: true })
     expect(w.cutin?.who).toBe(0)
     run(w, CUTIN + 260)
-    expect(w.fighters[1].damage + (3 - w.fighters[1].stocks) * 100, kind).toBeGreaterThan(25)
+    expect(w.fighters[1].damage + (3 - w.fighters[1].stocks) * 100, kind).toBeGreaterThan(12)
   }
 })
 
 function match(kinds: [KindName, KindName], levels: [Level, Level], seed: number) {
   const w = createWorld3(kinds, STAGES[seed % 3])
   const cpus = levels.map((l, i) => createCpu3(i as 0 | 1, l, seeded(seed * 31 + i * 99 + 1)))
-  const kos: number[] = []
-  let limit = 60 * 500
-  while (w.phase !== 'over' && limit--) {
-    const before = w.fighters.map((f) => f.damage)
-    step3(w, [cpus[0](w), cpus[1](w)])
-    for (const e of w.events) if (e.type === 'ko') kos.push(Math.round(before[e.who]))
-  }
+  let limit = 60 * 600
+  while (w.phase !== 'over' && limit--) step3(w, [cpus[0](w), cpus[1](w)])
   expect(w.winner).not.toBeNull()
-  return { winner: w.winner!, kos, seconds: 180 - w.time / 60 }
+  return { winner: w.winner! }
 }
 
-test('3D でも、どのキャラ同士も一方的にならない', () => {
-  const kos: number[] = []
-  const rates: number[] = []
-  let seconds = 0
-  for (const [a, b] of NAMES.flatMap((a, i) => NAMES.slice(i + 1).map((b) => [a, b] as const))) {
-    let wins = 0
-    const n = 40
-    for (let seed = 0; seed < n; seed++) {
-      const flip = seed % 2
-      const m = match(flip ? [b, a] : [a, b], ['normal', 'normal'], seed)
-      if ((m.winner === 0) !== !!flip) wins++
-      kos.push(...m.kos)
-      seconds += m.seconds / (n * 10)
-    }
-    console.log(`3D ${KINDS[a].name} 対 ${KINDS[b].name}: ${wins}勝 / ${n}試合`)
-    rates.push(wins / n)
+test('400試合の数字が、遊びやすさの条件に入る', () => {
+  const m = measure(40)
+  console.log(report('3D', m))
+  expect(m.ults).toBeGreaterThanOrEqual(2)
+  expect(m.ults).toBeLessThanOrEqual(3)
+  expect(m.firstMin).toBeGreaterThanOrEqual(45)
+  expect(m.afterUlt).toBeLessThanOrEqual(0.2)
+  expect(m.seconds).toBeGreaterThan(100)
+  expect(m.seconds).toBeLessThan(140)
+  for (const [pair, rate] of Object.entries(m.rates)) {
+    expect(rate, pair).toBeGreaterThanOrEqual(0.3)
+    expect(rate, pair).toBeLessThanOrEqual(0.7)
   }
-  kos.sort((x, y) => x - y)
-  console.log(`3D 中央値 ${kos[kos.length >> 1]} / 40%未満 ${kos.filter((k) => k < 40).length} / ${kos.length} / 平均 ${Math.round(seconds)}秒`)
-  for (const rate of rates) {
-    expect(rate).toBeGreaterThan(0.2)
-    expect(rate).toBeLessThan(0.8)
-  }
-}, 90_000)
+}, 240_000)
 
 test('3D の CPU も、よわい < ふつう < つよい', () => {
   for (const pair of [['normal', 'easy'], ['hard', 'normal']] as [Level, Level][]) {

@@ -37,6 +37,10 @@ export class World3D {
   readonly fx = new Effects()
   /** カメラの向き。スティックの「奥」がこの向きになる */
   yaw = 0
+  /** 画面から出そうなときに、よけいに引く距離 */
+  private pull = 0
+  /** 視点の遠さ。設定で選ぶ */
+  range: 'near' | 'mid' | 'far' = 'far'
   /** 相手に注目しているか */
   lock = true
   private pitch = 0.3
@@ -65,10 +69,10 @@ export class World3D {
     this.sun.position.set(-420, 900, 620)
     this.sun.castShadow = true
     this.sun.shadow.mapSize.set(1536, 1536)
-    Object.assign(this.sun.shadow.camera, { left: -800, right: 800, top: 800, bottom: -800, near: 100, far: 2600 })
+    Object.assign(this.sun.shadow.camera, { left: -950, right: 950, top: 950, bottom: -950, near: 100, far: 2600 })
     this.sun.shadow.bias = -0.002
     this.sun.shadow.normalBias = 3
-    this.scene.add(this.sun, this.fill, this.set, this.fx.root)
+    this.scene.add(this.sun, this.sun.target, this.fill, this.set, this.fx.root)
     new ResizeObserver(() => this.resize()).observe(canvas)
     this.resize()
   }
@@ -196,7 +200,7 @@ export class World3D {
           cap.position.y = 22
           house.add(cap)
         }
-        place(house, i * 2.399, 1500 + Math.sqrt(i / 74) * 4600, -780 + ((i * 13) % 7) * 34)
+        place(house, i * 2.399, 2100 + Math.sqrt(i / 74) * 4400, -780 + ((i * 13) % 7) * 34)
       }
       place(tower(5, 640), 0.42, 3300, -500)
       place(tower(3, 460), 2.7, 2600, -560)
@@ -215,13 +219,13 @@ export class World3D {
     if (stage !== 'snow') {
       // 床板のすじと、中央の紋
       const line = toon(t.tileLight)
-      for (let i = -9; i <= 9; i++) {
+      for (let i = -15; i <= 15; i++) {
         const rib = flat(new T.Mesh(new T.BoxGeometry(5, 3, wide - 40), line))
         rib.position.set(i * 54, 0.2, 0)
         s.add(rib)
       }
     } else s.add(flat(solid(block(wide + 26, 12, wide + 26), toon('#ffffff', 0.1), 0, -5.5)))
-    for (const [r1, r2] of [[196, 208], [150, 156]]) {
+    for (const [r1, r2] of [[300, 314], [240, 247]]) {
       const crest = new T.Mesh(new T.RingGeometry(r1, r2, 64), new T.MeshBasicMaterial({ color: t.lamp, transparent: true, opacity: 0.8 }))
       crest.rotation.x = -Math.PI / 2
       crest.position.y = 2.6
@@ -237,9 +241,9 @@ export class World3D {
       const eave = new T.Group()
       const tube = new T.CylinderGeometry(14, 14, 60, 10)
       tube.rotateX(Math.PI / 2)
-      const many = new T.InstancedMesh(tube, toon(t.tileLight), 26)
+      const many = new T.InstancedMesh(tube, toon(t.tileLight), 41)
       const m4 = new T.Matrix4()
-      for (let k = 0; k < 26; k++) many.setMatrixAt(k, m4.makeTranslation((k - 12.5) * 41, -60, ARENA + 6))
+      for (let k = 0; k < 41; k++) many.setMatrixAt(k, m4.makeTranslation((k - 20) * 41, -60, ARENA + 6))
       eave.add(many)
       eave.rotation.y = a
       s.add(eave)
@@ -277,7 +281,7 @@ export class World3D {
     if (stage !== 'dusk') {
       const n = stage === 'snow' ? 700 : 130
       const at = new Float32Array(n * 3)
-      for (let i = 0; i < n; i++) at.set([(((i * 0.618) % 1) - 0.5) * 2600, ((i * 0.377) % 1) * 1200 - 200, (((i * 0.271) % 1) - 0.5) * 2600], i * 3)
+      for (let i = 0; i < n; i++) at.set([(((i * 0.618) % 1) - 0.5) * 3400, ((i * 0.377) % 1) * 1200 - 200, (((i * 0.271) % 1) - 0.5) * 3400], i * 3)
       const geo = new T.BufferGeometry()
       geo.setAttribute('position', new T.BufferAttribute(at, 3))
       this.weather = new T.Points(geo, new T.PointsMaterial({ color: stage === 'snow' ? '#fff' : '#d8ff8a', size: 9, transparent: true, opacity: 0.9, fog: false }))
@@ -614,37 +618,57 @@ export class World3D {
     d.o.getObjectByName('light')!.position.copy(v)
   }
 
-  /** 背中越しのカメラ。注目中は、いつも相手が画面の奥に見えるように回り込む */
+  /** 背中越しのカメラ。2人が離れると自動で引き、いつも両方が画面に入るようにする */
   private chase(w: World3, still: boolean) {
     const [me, foe] = w.fighters
+    const upright = this.h > this.w
     if (me.state !== 'gone' && !still) {
-      const there = foe.state !== 'gone' && Math.hypot(foe.x, foe.z) < 1100
+      const there = foe.state !== 'gone'
       const d = Math.hypot(foe.x - me.x, foe.z - me.z)
-      if (this.lock && there && d > 40) {
+      const watch = this.lock && there
+      const view = { near: { back: 400, pitch: 0.36 }, mid: { back: 500, pitch: 0.44 }, far: { back: 610, pitch: 0.52 } }[this.range]
+      if (watch && d > 60) {
         const to = Math.atan2(foe.x - me.x, foe.z - me.z)
-        this.yaw += Math.atan2(Math.sin(to - this.yaw), Math.cos(to - this.yaw)) * 0.085
-        this.pitch += (0.27 - this.pitch) * 0.06
+        this.yaw += Math.atan2(Math.sin(to - this.yaw), Math.cos(to - this.yaw)) * 0.075
+        this.pitch += (view.pitch - this.pitch) * 0.06
       }
-      const back = (this.w > this.h ? 330 : 430) + Math.min(110, d * 0.12)
+      // 高さの差が大きいときも、上下に入りきるように引く
+      const apart = watch ? Math.min(460, d * 0.26 + Math.abs(foe.y - me.y) * 0.5) : 0
+      const back = (view.back + apart + this.pull) * (upright ? 1.28 : 1)
       const [s, c] = [Math.sin(this.yaw), Math.cos(this.yaw)]
       const flat = back * Math.cos(this.pitch)
       // 少し右にずらして、自分の背中で相手が隠れないようにする
-      const x = me.x - s * flat - c * 58
-      const z = me.z - c * flat + s * 58
-      const y = Math.max(40, -me.y) * 0.85 + 74 + back * Math.sin(this.pitch)
-      this.eye.lerp(new T.Vector3(x, y, z), 0.16)
-      const share = this.lock && there ? 0.36 : 0
-      const ahead = this.lock && there ? 0 : 260
-      this.look.lerp(new T.Vector3(me.x + (foe.x - me.x) * share + s * ahead, -me.y * (1 - share) - foe.y * share + 62, me.z + (foe.z - me.z) * share + c * ahead), 0.18)
+      const x = me.x - s * flat - c * 52
+      const z = me.z - c * flat + s * 52
+      const y = Math.max(-120, -me.y) * 0.8 + 70 + back * Math.sin(this.pitch)
+      this.eye.lerp(new T.Vector3(x, y, z), 0.13)
+      const share = watch ? 0.42 : 0
+      const ahead = watch ? 0 : 200
+      this.look.lerp(new T.Vector3(me.x + (foe.x - me.x) * share + s * ahead, -me.y * (1 - share) - foe.y * share + 46, me.z + (foe.z - me.z) * share + c * ahead), 0.15)
+      // はみ出しそうなら、すこしずつ引く。それでも間に合わないほど速く飛ばされたら、その場で引く
+      const fov = upright ? 66 : FOV
+      this.point(fov, 0)
+      const room = Math.max(this.reach(me), watch ? this.reach(foe) : 0)
+      this.pull = Math.max(0, Math.min(1700, this.pull + (room > 0.8 ? 14 + (room - 0.8) * 90 : room < 0.68 ? -7 : 0)))
+      for (let n = 0; n < 24 && Math.max(this.reach(me), watch ? this.reach(foe) : 0) > 0.93; n++) {
+        const away = this.eye.clone().sub(this.look).normalize()
+        this.eye.addScaledVector(away, 60)
+        this.point(fov, 0)
+      }
     }
     // 台がカメラと自分の間に入ったら、透かして見えるようにする
     for (const top of this.tops) {
-      let hidden = false
-      for (let i = 0; i <= 6 && !hidden; i++) {
-        const k = i / 6
-        const [x, y, z] = [this.eye.x + (me.x - this.eye.x) * k, this.eye.y + (60 - me.y - this.eye.y) * k, this.eye.z + (me.z - this.eye.z) * k]
-        hidden = Math.abs(x - top.x) < top.half + 46 && Math.abs(z - top.z) < top.half + 46 && y < top.y + 70 && me.y > -top.y - 20
-      }
+      // 手前から2人へ向かう線の近くにある台は、画面をふさぐので透かす。上に乗っている台は残す
+      const hidden = [me, foe].some((f) => {
+        if (f.state === 'gone') return false
+        const [dx, dz] = [f.x - this.eye.x, f.z - this.eye.z]
+        const size = Math.hypot(dx, dz) || 1
+        const along = ((top.x - this.eye.x) * dx + (top.z - this.eye.z) * dz) / size
+        const aside = Math.abs((top.x - this.eye.x) * dz - (top.z - this.eye.z) * dx) / size
+        if (along < -top.half || along > size + (f === me ? 0 : -40) || aside > top.half * 1.2 + (f === me ? 70 : 20)) return false
+        const sight = this.eye.y + (60 - f.y - this.eye.y) * Math.max(0, Math.min(1, along / size))
+        return f.y > -top.y - 20 && (sight < top.y + 90 || (f === me && along < size * 0.75))
+      })
       for (const m of top.m) m.opacity += ((hidden ? 0.16 : 1) - m.opacity) * 0.2
       // 透けている間は、輪郭線も消す
       top.o.traverse((o) => {
@@ -653,6 +677,12 @@ export class World3D {
       })
     }
     this.point(this.w > this.h ? FOV : 66, 0)
+  }
+
+  /** 画面の真ん中から、どれだけ端に寄って見えるか。1 で画面の端 */
+  private reach(f: Fighter3) {
+    const v = new T.Vector3(f.x, 45 - f.y, f.z).project(this.camera)
+    return v.z > 1 ? 9 : Math.max(Math.abs(v.x), Math.abs(v.y))
   }
 
   private point(fov: number, shift: number) {
@@ -678,8 +708,9 @@ export class World3D {
   home(w: World3) {
     const [me, foe] = w.fighters
     this.lock = true
+    this.pull = 0
     this.yaw = Math.atan2(foe.x - me.x, foe.z - me.z)
-    this.eye.set(me.x - Math.sin(this.yaw) * 700, 420, me.z - Math.cos(this.yaw) * 700)
+    this.eye.set(me.x - Math.sin(this.yaw) * 1100, 760, me.z - Math.cos(this.yaw) * 1100)
     this.look.set(0, 60, 0)
     this.fx.clear()
   }
@@ -728,7 +759,7 @@ export class World3D {
         fx.flash(x, 160, z, by.glow, 22)
         this.shake = 74
       } else if (e.type === 'ko') {
-        const s = Math.max(1, Math.hypot(x, z) / 900)
+        const s = Math.max(1, Math.hypot(x, z) / 1400)
         const [bx, bz] = [x / s, z / s]
         for (const [r, c] of [[500, '#ffffff'], [900, own.glow], [1400, own.main]] as const) fx.ring(bx, Math.max(-200, y), bz, r, c, 52, false, this.camera)
         for (let i = 0; i < 5; i++) fx.pillar(bx + (i - 2) * 90, -900, bz, 110, i % 2 ? '#ffffff' : own.glow, 60)
@@ -855,6 +886,10 @@ export class World3D {
     const sky = this.set.getObjectByName('sky') as T.Mesh<T.BufferGeometry, T.MeshBasicMaterial> | undefined
     sky?.material.color.setScalar(1 - this.dark * 0.8)
 
+    const mid = w.fighters.map((f) => (f.state === 'gone' ? { x: 0, z: 0 } : { x: Math.max(-ARENA, Math.min(ARENA, f.x)), z: Math.max(-ARENA, Math.min(ARENA, f.z)) }))
+    const [mx, mz] = [(mid[0].x + mid[1].x) / 2, (mid[0].z + mid[1].z) / 2]
+    this.sun.target.position.set(mx, 0, mz)
+    this.sun.position.set(mx - 420, 900, mz + 620)
     w.fighters.forEach((f, i) => {
       const skin = skinOf(kinds, i)
       const p = this.person(i, f.kind, skin)
@@ -923,7 +958,7 @@ export class World3D {
 
     if (scene?.kind === 'title') {
       const a = frame / 420
-      this.eye.set(Math.sin(a) * 900, 420, Math.cos(a) * 900)
+      this.eye.set(Math.sin(a) * 1250, 640, Math.cos(a) * 1250)
       this.look.set(0, 60, 0)
       this.point(this.w > this.h ? 46 : 66, this.w > this.h ? 0.35 : 0)
     } else if (close) {

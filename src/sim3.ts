@@ -3,11 +3,13 @@
 // 座標：x と z が床、y は 2D と同じで上がマイナス。向き yaw は (sin, cos) が前
 import { KINDS, move, type KindName } from './kinds'
 import type { Move, MoveName } from './moves'
-import { BLAZE, CUTIN, fighter, FULL_CHARGE, idle, KEYS, launchSpeed, POWER, RULES, set, type Fighter, type Input, type Platform, type Shot, type ShotKind, type World } from './sim'
+import { BLAZE, CUTIN, GAIN, ULT, fighter, FULL_CHARGE, idle, KEYS, launchSpeed, POWER, RULES, set, type Fighter, type Input, type Platform, type Shot, type ShotKind, type World } from './sim'
 import type { StageName } from './stages'
 
-export const ARENA = 520 // 床の広さの半分
-export const BLAST3 = { side: 1250, top: -1050, bottom: 640 }
+export const ARENA = 830 // 床の広さの半分
+export const BLAST3 = { side: 2000, top: -1900, bottom: 700 }
+/** 広い床に合わせた、2D からの倍率：走る速さ / 突進 / 飛び道具の速さ / 飛ばす力 */
+export const SCALE = { walk: 1.34, dash: 1.38, shot: 1.35, launch: 2.12 }
 
 export interface Fighter3 extends Fighter {
   z: number
@@ -41,19 +43,37 @@ export type Way = 'none' | 'front' | 'back' | 'side'
 export const idle3 = (cam = 0): Input3 => ({ ...idle(), cam })
 
 /** 3D だけの威力の調整。自由に動ける分、離れて戦うキャラは当てにくい */
-const TUNE: Record<KindName, number> = { guren: 0.92, gougan: 1, shigure: 1.16, hayate: 0.78, yugen: 1.4 }
+const TUNE: Record<KindName, number> = { guren: 0.97, gougan: 0.97, shigure: 1.06, hayate: 0.9, yugen: 1.5 }
 
+const SOAK: Partial<Record<KindName, number>> = { gougan: 0.72, yugen: 0.84 }
+
+/** 舞台ごとの足場。床から跳べる高さと、足場を伝って登る高さを混ぜる */
 const TOPS: Record<StageName, Top[]> = {
-  dusk: [{ x: 310, z: 0, y: -140, half: 95 }, { x: -310, z: 0, y: -140, half: 95 }],
-  lake: [{ x: -300, z: -300, y: -130, half: 95 }, { x: 300, z: 300, y: -130, half: 95 }],
-  snow: [{ x: -290, z: 250, y: -120, half: 90 }, { x: 300, z: 60, y: -190, half: 90 }, { x: -20, z: -310, y: -150, half: 90 }],
+  // 城：左右対称の、二段の見張り台
+  dusk: [
+    { x: 470, z: 0, y: -120, half: 120 }, { x: -470, z: 0, y: -120, half: 120 },
+    { x: 560, z: 330, y: -235, half: 88 }, { x: -560, z: -330, y: -235, half: 88 },
+    { x: 0, z: 520, y: -150, half: 105 }, { x: 0, z: -520, y: -150, half: 105 },
+  ],
+  // 湖：らせんに登っていく、飛び石
+  lake: [
+    { x: 420, z: 260, y: -95, half: 100 }, { x: 110, z: 520, y: -170, half: 90 }, { x: -260, z: 440, y: -245, half: 85 },
+    { x: -420, z: -260, y: -95, half: 100 }, { x: -110, z: -520, y: -170, half: 90 }, { x: 260, z: -440, y: -245, half: 85 },
+    { x: 0, z: 0, y: -320, half: 100 },
+  ],
+  // 雪：高さのばらばらな、広い段々
+  snow: [
+    { x: -500, z: 440, y: -110, half: 130 }, { x: -300, z: 540, y: -215, half: 85 },
+    { x: 520, z: 80, y: -160, half: 115 }, { x: 440, z: -280, y: -270, half: 90 },
+    { x: -60, z: -520, y: -130, half: 115 }, { x: -430, z: -330, y: -200, half: 95 },
+  ],
 }
 
 const GROUND: Platform = { x: 0, y: 0, half: ARENA, vx: 0, thin: false }
 const LEDGE: Platform = { ...GROUND, thin: true }
 
 const make = (kind: KindName, x: number, z: number, yaw: number): Fighter3 => ({ ...fighter(kind, x, 1), z, vz: 0, yaw })
-const start = (who: number): [number, number, number] => (who ? [0, 260, Math.PI] : [0, -260, 0])
+const start = (who: number): [number, number, number] => (who ? [0, 340, Math.PI] : [0, -340, 0])
 
 export function createWorld3(kinds: [KindName, KindName] = ['guren', 'guren'], stage: StageName = 'dusk'): World3 {
   const w: World3 = {
@@ -104,7 +124,7 @@ function act(w: World3, who: number, input: Input3): boolean {
   const foe = w.fighters[1 - who]
   // 近くに相手がいれば、そちらを向いて技を出す
   const face = () => {
-    if (foe.state !== 'gone' && gap(f, foe) < 900) f.yaw = angleTo(f, foe)
+    if (foe.state !== 'gone' && gap(f, foe) < 1500) f.yaw = angleTo(f, foe)
   }
   if (f.buffer.ult > 0 && f.gauge >= 100) {
     f.buffer.ult = 0
@@ -146,7 +166,7 @@ function act(w: World3, who: number, input: Input3): boolean {
 function evade(w: World3, who: number, x: number, z: number) {
   const f = w.fighters[who]
   f.buffer.dodge = 0
-  const speed = f.ground ? 14 : 11
+  const speed = f.ground ? 18 : 14
   f.vx = x * speed
   f.vz = z * speed
   if (!f.ground) {
@@ -172,7 +192,7 @@ function release(w: World3, who: number, m: Move) {
   const far = Math.max(60, gap(f, foe))
   const link = (angle: number): Move => ({ ...m, kb: 2.4, grow: 0, angle })
   const inside = (v: number, edge = ARENA - 130) => Math.max(-edge, Math.min(edge, v))
-  const speed = 22 + (f.power - 1) * 26
+  const speed = 22 * SCALE.shot + (f.power - 1) * 26
   /** 相手の高さに合わせて、まっすぐ射る */
   const arrow = (spread: number, v: number, life: number) => {
     const a = f.yaw + spread
@@ -182,13 +202,13 @@ function release(w: World3, who: number, m: Move) {
     case 'arrow':
       return arrow(0, speed, 62)
     case 'arrowUp':
-      return [-0.12, 0.12].forEach((a) => arrow(a, 16, 50))
+      return [-0.12, 0.12].forEach((a) => arrow(a, 21, 52))
     case 'arrowLow':
     case 'arrowDown':
       f.vy = Math.min(f.vy, -4)
-      return arrow(0, 16, 50)
+      return arrow(0, 21, 52)
     case 'fan':
-      return [-0.34, -0.17, 0, 0.17, 0.34].forEach((a) => arrow(a, 15, 48))
+      return [-0.34, -0.17, 0, 0.17, 0.34].forEach((a) => arrow(a, 20, 52))
     case 'clone':
       f.safe = Math.max(f.safe, 12)
       return put('clone', 0, f.y - 45, { w: 55, h: 60, life: 110 })
@@ -199,9 +219,9 @@ function release(w: World3, who: number, m: Move) {
       w.shots = w.shots.filter((s) => s.owner !== who || s.kind !== 'wall')
       return put('wall', 95, f.y - 58, { w: 70, h: 62, life: 170 })
     case 'waves':
-      return put('wave', 0, f.y - 20, { ring: 60, w: 34, h: 40, life: 46 })
+      return put('wave', 0, f.y - 20, { ring: 60, w: 34, h: 40, life: 52 })
     case 'hammer':
-      return put('hammer', 0, -1100, { x: inside(foe.x, 330), z: inside(foe.z, 330), w: 290, h: 90, age: -12, life: 100 })
+      return put('hammer', 0, -1100, { x: inside(foe.x, 600), z: inside(foe.z, 600), w: 290, h: 90, age: -12, life: 100 })
     case 'storm': {
       const [x, z] = [inside(foe.x), inside(foe.z)]
       for (let i = 0; i < 56; i++) {
@@ -212,9 +232,9 @@ function release(w: World3, who: number, m: Move) {
       return put('spear', 0, -700, { x, z, vy: 30, w: 210, h: 90, age: -66, life: 40, move: { ...m, damage: 15 } })
     }
     case 'tessen':
-      return put('tessen', 44, y, { vx: sx * 18, vz: sz * 18, w: 34, h: 30, life: 84 })
+      return put('tessen', 44, y, { vx: sx * 24, vz: sz * 24, w: 34, h: 30, life: 84 })
     case 'tornado':
-      return put('tornado', 70, f.y - 62, { vx: sx * 5.4, vz: sz * 5.4, w: 62, h: 70, life: 96, every: 9 })
+      return put('tornado', 70, f.y - 62, { vx: sx * 7.6, vz: sz * 7.6, w: 62, h: 70, life: 96, every: 9 })
     case 'gale':
       return put('gale', 0, -170, { x: inside(foe.x), z: inside(foe.z), w: 230, h: 320, age: -6, life: 92, every: 8 })
     case 'wisp': {
@@ -241,7 +261,8 @@ function control(w: World3, who: number, input: Input3) {
   const f = w.fighters[who]
   const foe = w.fighters[1 - who]
   const k = KINDS[f.kind]
-  const quick = f.blaze > 0 ? 1.25 : 1
+  // 剛巌は、広い床でも間合いを詰められるように少し速くする
+  const quick = (f.blaze > 0 ? 1.25 : 1) * SCALE.walk * (f.kind === 'gougan' ? 1.2 : 1)
   if (f.blaze > 0) f.blaze--
   for (const key of KEYS) {
     if (input[key] && !f.prev[key]) f.buffer[key] = key === 'ult' ? 36 : 7
@@ -286,7 +307,7 @@ function control(w: World3, who: number, input: Input3) {
       if (f.t >= f.length) set(f, 'free')
       break
     case 'charge': {
-      if (foe.state !== 'gone' && gap(f, foe) < 900) f.yaw = turn(f.yaw, angleTo(f, foe), 0.15)
+      if (foe.state !== 'gone' && gap(f, foe) < 1500) f.yaw = turn(f.yaw, angleTo(f, foe), 0.15)
       if (f.t >= 3 && (!input.attack || f.t >= FULL_CHARGE)) {
         f.power = 1 + 0.5 * Math.max(0, Math.min(1, (f.t - 8) / (FULL_CHARGE - 8)))
         set(f, 'attack')
@@ -297,13 +318,13 @@ function control(w: World3, who: number, input: Input3) {
     case 'attack': {
       const m = move(f.kind, f.move)
       const live = f.t >= m.start && f.t < m.start + m.active
-      if (!f.ground) want = k.air
+      if (!f.ground) want = k.air * SCALE.walk
       if (f.move === 'ult') {
         want = 0
         f.vy = Math.min(f.vy, 0.4)
       } else if (m.dash) {
         want = null
-        const v = f.t < m.start ? 0 : live ? m.dash * 1.15 : null
+        const v = f.t < m.start ? 0 : live ? m.dash * SCALE.dash : null
         if (v === null) {
           f.vx *= 0.85
           f.vz *= 0.85
@@ -313,7 +334,7 @@ function control(w: World3, who: number, input: Input3) {
         }
         if (live || f.t < m.start) f.vy = Math.min(f.vy, 0.6)
       } else if (f.move === 'rise') {
-        want = 7
+        want = 9.5
         if (f.t < m.start) f.vy = Math.min(f.vy, 1)
         if (f.t === m.start) {
           f.ground = null
@@ -322,17 +343,17 @@ function control(w: World3, who: number, input: Input3) {
       } else if (f.ground && live && ['jab', 'side'].includes(f.move) && gap(f, foe) > 80 && !m.spawn) {
         // 踏み込んで斬る
         want = null
-        f.vx = sx * 6
-        f.vz = sz * 6
+        f.vx = sx * 8.5
+        f.vz = sz * 8.5
       }
       if (m.spawn && f.t === m.start) release(w, who, m)
       if (m.buff && f.t === m.start) f.blaze = m.buff
       if (m.vanish && f.t < m.start + m.active) f.safe = Math.max(f.safe, 2)
       if (m.behind && f.t === m.start - 3) {
         const d = gap(f, foe)
-        const there = d < 620 && Math.abs(foe.y - f.y) < 260 && foe.state !== 'gone'
+        const there = d < 820 && Math.abs(foe.y - f.y) < 260 && foe.state !== 'gone'
         const a = angleTo(f, foe)
-        const ahead = there ? d + 78 : 260
+        const ahead = there ? d + 78 : 340
         const from = there ? a : f.yaw
         f.x += Math.sin(from) * ahead
         f.z += Math.cos(from) * ahead
@@ -490,15 +511,18 @@ function strike(w: World3, who: number, m: Move, power: number, dx: number, dz: 
     if (f.shield <= 0) crack(w, who)
     return
   }
-  const dealt = damage * POWER * (from.blaze > 0 ? BLAZE : 1)
+  const dealt = damage * POWER * (m.free ? ULT.damage : 1) * (from.blaze > 0 ? BLAZE : 1)
   f.damage = Math.min(999, f.damage + dealt)
-  if (!m.free) from.gauge = Math.min(100, from.gauge + damage * 0.95)
-  f.gauge = Math.min(100, f.gauge + damage * 0.7)
+  // 開始45秒までは、奥義ゲージが満タンにならない
+  const full = w.sudden || w.time < (RULES.seconds - 45) * 60 ? 100 : 99
+  if (!m.free) from.gauge = Math.max(from.gauge, Math.min(full, from.gauge + damage * GAIN.hit))
+  f.gauge = Math.max(f.gauge, Math.min(full, f.gauge + damage * GAIN.hurt))
   // 疾風は手数が多いので、3D では飛ばす力を少し抑える
-  const speed = ((launchSpeed(m.kb, m.grow, f.damage, power) * 2) / (1 + KINDS[f.kind].weight)) * (from.kind === 'hayate' ? 0.92 : 1)
+  const speed = ((launchSpeed(m.kb, m.grow, f.damage, power) * 2) / (1 + KINDS[f.kind].weight)) * (from.kind === 'hayate' ? 0.84 : 1) * (m.grow > 0 ? SCALE.launch : 1) * (m.free && m.grow > 0 ? ULT.launch : 1)
   let angle = (m.angle * Math.PI) / 180
   if (angle < 0 && f.ground) angle = -angle
-  const flat = Math.cos(angle) * speed
+  // 広い床では、上より横へ飛ばすほうを強くする
+  const flat = Math.cos(angle) * speed * (m.grow > 0 ? 1.22 : 1)
   f.vx = dx * flat
   f.vz = dz * flat
   f.vy = -Math.sin(angle) * speed
@@ -586,7 +610,7 @@ function collide(w: World3) {
         if (s.age === 22) s.spent = false
         const [hx, hy, hz] = [mine.x - s.x, mine.y - 54 - s.y, mine.z - s.z]
         const far = Math.hypot(hx, hy, hz) || 1
-        const v = Math.min(21, (s.age - 22) * 1.1)
+        const v = Math.min(27, (s.age - 22) * 1.3)
         Object.assign(s, { vx: (hx / far) * v, vy: (hy / far) * v, vz: (hz / far) * v })
         if (far < 34 || mine.state === 'gone') return false
       }
@@ -594,12 +618,12 @@ function collide(w: World3) {
       const dy = foe.y - 48 - s.y
       const far = Math.hypot(dx, dy, dz) || 1
       if (present && s.age > 14) {
-        s.vx += (dx / far) * 0.22
-        s.vy += (dy / far) * 0.22
-        s.vz += (dz / far) * 0.22
+        s.vx += (dx / far) * 0.3
+        s.vy += (dy / far) * 0.3
+        s.vz += (dz / far) * 0.3
       }
       const v = Math.hypot(s.vx, s.vy, s.vz)
-      if (v > 5.4) for (const key of ['vx', 'vy', 'vz'] as const) s[key] *= 5.4 / v
+      if (v > 7.2) for (const key of ['vx', 'vy', 'vz'] as const) s[key] *= 7.2 / v
     } else if ((s.kind === 'gale' || s.kind === 'tornado' || (s.kind === 'trap' && s.age > 18)) && present && foe.safe <= 0 && d < s.w + 110 && Math.abs(foe.y - s.y) < s.h + 80) {
       const pull = Math.min(d, s.kind === 'gale' ? 6 : 2.2) / (d || 1)
       foe.x -= dx * pull
@@ -621,7 +645,7 @@ function collide(w: World3) {
     if (s.spent && s.kind !== 'tessen') return s.age < s.life
     if (s.ring !== undefined) {
       // 床を伝わって広がる輪。跳べばよけられる
-      s.ring += 10.5
+      s.ring += 12
       if (hittable(foe) && foe.y > s.y - 26 && foe.y < s.y + 60 && Math.abs(d - s.ring) < s.w + 14) {
         hits.push(() => strike(w, target, s.move, s.power, dx, dz))
         s.spent = true
@@ -632,6 +656,10 @@ function collide(w: World3) {
       w.events.push({ type: 'block', x: s.x, y: s.y, z: s.z, who: target })
       return false
     }
+    // 紅蓮の火走りは、矢を焼き払いながら近づける
+    // 剛巌は、つかみに行く間は矢をはじき返す
+    if (s.kind === 'arrow' && foe.kind === 'gougan' && foe.state === 'attack' && foe.move === 'rush' && d < 120) return false
+    if (s.kind === 'arrow' && foe.kind === 'guren' && foe.state === 'attack' && foe.move === 'rush' && d < 110) return false
     if (s.kind === 'arrow' && w.shots.some((p) => p.owner !== s.owner && p.kind === 'tornado' && p.age > 0 && gap(p, s) < p.w + 40)) return false
     const ready = s.kind === 'trap' ? s.age > 18 : s.kind === 'wall' ? s.age < 9 : s.kind === 'clone' ? s.age > 9 : s.kind === 'maw' ? s.age > 12 : s.every ? s.age % s.every === 1 : !s.spent
     const { body } = KINDS[foe.kind]
@@ -644,7 +672,9 @@ function collide(w: World3) {
         hits.push(() => strike(w, target, m, s.power, kx, kz))
         return !(last && s.kind === 'tornado')
       }
-      hits.push(() => strike(w, target, s.move, s.power, kx, kz))
+      // 矢は、岩の体の剛巌と、煙の体の幽玄には通りにくい
+      const soak = fast ? (SOAK[foe.kind] ?? 1) : 1
+      hits.push(() => strike(w, target, soak === 1 ? s.move : { ...s.move, damage: s.move.damage * soak, kb: s.move.kb * soak, grow: s.move.grow * soak }, s.power, kx, kz))
       if (!['wall', 'spear', 'tessen', 'maw'].includes(s.kind)) return false
       s.spent = true
       return true

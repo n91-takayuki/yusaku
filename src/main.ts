@@ -3,7 +3,7 @@ import { registerSW } from 'virtual:pwa-register'
 import { createAssist } from './assist'
 import { Controls, type Mode } from './controls'
 import { createCpu, LEVELS, type Level } from './cpu'
-import { bigNumber, View } from './draw'
+import { percent, View } from './draw'
 import { KINDS, type KindName } from './kinds'
 import { STAGES, type StageName } from './stages'
 import { createAssist3, createCpu3 } from './cpu3'
@@ -118,6 +118,9 @@ for (const name of STAGE_NAMES) {
 }
 $('stage').insertAdjacentHTML('beforeend', '<label><input type="radio" name="stage" value="random" /><b>おまかせ</b><small>どこになるか</small></label>')
 const stage = choice<StageName | 'random'>('stage', 'dusk', [...STAGE_NAMES, 'random'])
+const sight = choice<'near' | 'mid' | 'far'>('sight', 'far', ['near', 'mid', 'far'], (v) => {
+  if (view.solid) view.solid.range = v
+})
 /** 3D は、選んだときにはじめて読み込む。使えない機種では 2D に戻す */
 let solid: World3D | null = null
 const look = choice<'2d' | '3d'>('look', '3d', ['2d', '3d'], (v) => void setLook(v))
@@ -133,6 +136,7 @@ async function setLook(v: '2d' | '3d') {
   }
   // 読み込み中に選び直された場合に備えて、今の選択に合わせる
   view.solid = look.value === '3d' ? solid : null
+  if (solid) solid.range = sight.value
   controls.free = !!view.solid
   document.body.classList.toggle('solid', !!view.solid)
   if (screen === 'title') begin(pair(), anyStage())
@@ -229,7 +233,7 @@ let bannerLeft = 0
 function hud() {
   world.fighters.forEach((f, i) => {
     const card = cards[i]
-    write(card.damage, f.state === 'gone' ? '--' : bigNumber(f.damage))
+    write(card.damage, f.state === 'gone' ? '--' : percent(f.damage))
     // ダメージがたまるほど、白から赤へ
     card.damage.style.color = `color-mix(in oklab, #ff4a36 ${Math.min(100, f.damage / 1.4)}%, #fff)`
     card.gauge.style.setProperty('--g', `${f.gauge}%`)
