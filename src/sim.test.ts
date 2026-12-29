@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { createAssist } from './assist'
 import { createCpu, type Level } from './cpu'
 import { KINDS, type KindName } from './kinds'
-import { BLAST, createWorld, idle, launchSpeed, RULES, step, type Input, type World } from './sim'
+import { BLAST, createWorld, CUTIN, idle, launchSpeed, RULES, step, type Input, type World } from './sim'
 
 function started(): World {
   const w = createWorld()
@@ -88,9 +88,42 @@ test('かんたん操作は、立ち止まっていると自動でガードす�
   const assist = createAssist(0)
   Object.assign(w.fighters[0], { x: 0 })
   Object.assign(w.fighters[1], { x: 80 })
-  const none = { x: 0, jump: false, attack: false, special: false }
+  const none = { x: 0, jump: false, attack: false, special: false, dodge: false, ult: false }
   for (let i = 0; i < 60; i++) step(w, [assist(w, none), { ...idle(), x: -1, attack: i === 20 }])
   expect(w.fighters[0].damage).toBe(0)
+})
+
+test('回避中は攻撃が当たらず、続けては使えない', () => {
+  const w = started()
+  Object.assign(w.fighters[0], { x: -30 })
+  Object.assign(w.fighters[1], { x: 40 })
+  run(w, 1, { attack: true }, { dodge: true })
+  run(w, 12)
+  expect(w.fighters[1].damage).toBe(0)
+  run(w, 14)
+  run(w, 1, {}, { dodge: true })
+  expect(w.fighters[1].state).toBe('free')
+})
+
+test('奥義はゲージが満タンのときだけ出て、演出のあと当たる', () => {
+  for (const kind of Object.keys(KINDS) as KindName[]) {
+    const w = createWorld([kind, 'guren'])
+    while (w.phase === 'ready') step(w, [idle(), idle()])
+    Object.assign(w.fighters[0], { x: -80 })
+    Object.assign(w.fighters[1], { x: 60 })
+    run(w, 1, { ult: true })
+    expect(w.cutin).toBeNull()
+    run(w, 10)
+    w.fighters[0].gauge = 100
+    run(w, 1, { ult: true })
+    expect(w.cutin?.who).toBe(0)
+    const { time } = w
+    run(w, CUTIN - 1)
+    expect(w.time).toBe(time)
+    run(w, 60)
+    expect(w.fighters[1].damage, kind).toBeGreaterThan(20)
+    expect(w.fighters[0].gauge).toBeLessThan(5)
+  }
 })
 
 const NAMES = Object.keys(KINDS) as KindName[]
@@ -98,18 +131,21 @@ function match(kinds: [KindName, KindName], levels: [Level, Level], seed: number
   const w = createWorld(kinds)
   const cpus = levels.map((l, i) => createCpu(i as 0 | 1, l, seeded(seed + i * 99)))
   const kos: number[] = []
+  let ults = 0
   let limit = 60 * 500
   while (w.phase !== 'over' && limit--) {
     const before = w.fighters.map((f) => f.damage)
     step(w, [cpus[0](w), cpus[1](w)])
+    for (const e of w.events) if (e.type === 'ult') ults++
     for (const e of w.events) if (e.type === 'ko') kos.push(Math.round(before[e.who]))
   }
   expect(w.winner).not.toBeNull()
-  return { winner: w.winner!, kos, seconds: 180 - w.time / 60 }
+  return { winner: w.winner!, kos, ults, seconds: 180 - w.time / 60 }
 }
 
 test('どのキャラ同士でも決着がつき、自滅や一方的な相性にならない', () => {
   const kos: number[] = []
+  let ults = 0
   for (const [a, b] of [['guren', 'gougan'], ['guren', 'shigure'], ['gougan', 'shigure']] as const) {
     let wins = 0
     const n = 60
@@ -119,11 +155,13 @@ test('どのキャラ同士でも決着がつき、自滅や一方的な相性�
       const m = match(flip ? [b, a] : [a, b], ['normal', 'normal'], seed * 7 + 1)
       if ((m.winner === 0) !== !!flip) wins++
       kos.push(...m.kos)
+      ults += m.ults
     }
     console.log(`${KINDS[a].name} 対 ${KINDS[b].name}: ${wins}勝 / ${n}試合`)
     expect(wins / n).toBeGreaterThan(0.25)
     expect(wins / n).toBeLessThan(0.75)
   }
+  console.log(`奥義 1試合 ${(ults / 180).toFixed(1)}回`)
   kos.sort((x, y) => x - y)
   console.log(`飛ばされた時の% 中央値 ${kos[kos.length >> 1]} / 25%未満 ${kos.filter((k) => k < 25).length} / ${kos.length}`)
   expect(kos.filter((k) => k < 25).length / kos.length).toBeLessThan(0.1)

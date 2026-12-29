@@ -14,22 +14,27 @@ export interface Kind {
   fall: number
   weight: number // 大きいほど飛ばされにくい
   airJumps: number
-  specials: { steam: string; rush: string; rise: string; burst: string }
+  yomi: string
+  weapon: string
+  specials: { steam: string; rush: string; rise: string; burst: string; ult: string }
+  ultYomi: string
   shot: { vx: number; vy: number; gravity: number; life: number; cool: number }
   moves?: Partial<Record<MoveName, Partial<Move>>>
 }
 
 export const KINDS: Record<KindName, Kind> = {
   guren: {
-    name: 'グレン', tool: 'やかん', type: '標準',
+    name: '紅蓮', yomi: 'ぐれん', tool: 'やかん', weapon: '炎の大太刀', type: '標準',
     run: 6.6, air: 5.6, jump: 14.5, gravity: 0.62, fall: 12, weight: 1, airJumps: 1,
-    specials: { steam: '湯気だま', rush: '突進', rise: '噴き上げ', burst: '大噴火' },
+    specials: { steam: '焔弾', rush: '火走り', rise: '昇炎斬', burst: '爆炎陣', ult: '業火天焦' },
+    ultYomi: 'ごうかてんしょう',
     shot: { vx: 10.5, vy: 0, gravity: 0, life: 62, cool: 48 },
   },
   gougan: {
-    name: 'ゴウガン', tool: '石うす', type: '重い・強い',
+    name: '剛巌', yomi: 'ごうがん', tool: '石うす', weapon: '岩の大槌', type: '重い・強い',
     run: 5.3, air: 4.7, jump: 14.2, gravity: 0.7, fall: 14, weight: 1.2, airJumps: 1,
-    specials: { steam: '石なげ', rush: '大回転', rise: '石柱のぼり', burst: '地ひびき' },
+    specials: { steam: '飛礫', rush: '剛輪撃', rise: '岩柱昇', burst: '地裂衝', ult: '天地砕' },
+    ultYomi: 'てんちくだき',
     shot: { vx: 8, vy: -8, gravity: 0.42, life: 80, cool: 70 },
     moves: {
       jab: { start: 5, damage: 4, kb: 4.5, end: 11 },
@@ -43,12 +48,14 @@ export const KINDS: Record<KindName, Kind> = {
       rush: { start: 14, active: 26, end: 20, damage: 10, kb: 5.5, dash: 10.5 },
       rise: { start: 7, active: 24, damage: 9, lift: 20 },
       burst: { start: 18, active: 7, end: 27, damage: 13, grow: 7.5, angle: 72, box: [-140, -48, 280, 54] },
+      ult: { start: 18, active: 12, end: 34, damage: 26, angle: 74, both: true, box: [-270, -100, 540, 110] },
     },
   },
   shigure: {
-    name: 'シグレ', tool: 'から傘', type: '速い・ふわふわ',
+    name: '時雨', yomi: 'しぐれ', tool: 'から傘', weapon: '水の長槍', type: '速い・ふわふわ',
     run: 7.8, air: 6.6, jump: 14, gravity: 0.5, fall: 8.2, weight: 0.88, airJumps: 2,
-    specials: { steam: '雨つぶて', rush: '一閃', rise: '傘ひらき', burst: '回り傘' },
+    specials: { steam: '雨穿', rush: '水鏡一閃', rise: '翔雨', burst: '渦潮舞', ult: '五月雨千閃' },
+    ultYomi: 'さみだれせんせん',
     shot: { vx: 15, vy: 0, gravity: 0, life: 38, cool: 34 },
     moves: {
       jab: { start: 2, end: 7, damage: 3 },
@@ -62,6 +69,7 @@ export const KINDS: Record<KindName, Kind> = {
       rush: { start: 7, active: 13, end: 15, damage: 9, dash: 17 },
       rise: { start: 4, active: 22, damage: 6, lift: 17.5 },
       burst: { start: 7, active: 14, end: 17, damage: 8, grow: 7, box: [-82, -112, 164, 120] },
+      ult: { start: 6, active: 17, end: 26, damage: 22, dash: 26, angle: 50, box: [-60, -110, 150, 116] },
     },
   },
 }

@@ -1,6 +1,7 @@
 :root {
   color-scheme: light;
-  --ink: #2b1a33;
+  --ink: #17101f;
+  --mincho: 'Hiragino Mincho ProN', 'Yu Mincho', 'Noto Serif CJK JP', serif;
   --paper: #fff3dc;
   --red: #e2502f;
   --yellow: #ffd56b;
@@ -91,6 +92,17 @@ body {
   justify-content: flex-end;
 }
 
+.gauge {
+  height: 8px;
+  margin-top: 4px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #f2b63c var(--g, 0%), rgb(255 255 255 / 0.2) 0);
+}
+
+.gauge.full {
+  background: #ff6b4a;
+}
+
 .stocks span {
   margin-right: 3px;
 }
@@ -127,9 +139,7 @@ body {
   position: fixed;
   inset: 24% 0 auto;
   text-align: center;
-  font-size: clamp(56px, 12vw, 128px);
-  font-weight: 900;
-  line-height: 1.1;
+  font: 800 clamp(56px, 12vw, 128px) / 1.1 var(--mincho);
   color: #fff;
   -webkit-text-stroke: 14px var(--ink);
   paint-order: stroke fill;
@@ -209,43 +219,94 @@ body {
 
 #buttons {
   right: var(--right);
-  width: 274px;
-  height: 232px;
+  width: 312px;
+  height: 290px;
 }
 
 #buttons div {
   position: absolute;
-  width: 96px;
-  height: 96px;
+  width: 84px;
+  height: 84px;
   border-radius: 50%;
-  background: rgb(255 243 220 / 0.85);
+  background: rgb(255 243 220 / 0.82);
   font-size: 17px;
 }
 
 #buttons [data-button='attack'] {
-  left: 74px;
+  right: 98px;
   bottom: 0;
   width: 108px;
   height: 108px;
-  background: rgb(226 80 47 / 0.92);
+  background: rgb(196 37 43 / 0.92);
   color: #fff;
   font-size: 19px;
 }
 
 #buttons [data-button='jump'] {
   right: 0;
-  bottom: 64px;
+  bottom: 58px;
+  width: 94px;
+  height: 94px;
   background: rgb(255 213 107 / 0.92);
 }
 
 #buttons [data-button='special'] {
-  left: 0;
-  bottom: 88px;
+  right: 212px;
+  bottom: 62px;
+  width: 94px;
+  height: 94px;
 }
 
 #buttons [data-button='shield'] {
-  left: 98px;
-  top: 0;
+  right: 114px;
+  bottom: 118px;
+}
+
+#buttons [data-button='dodge'] {
+  right: 14px;
+  bottom: 166px;
+  background: rgb(143 214 240 / 0.88);
+}
+
+#buttons [data-button='ult'] {
+  right: 194px;
+  bottom: 178px;
+  width: 98px;
+  height: 98px;
+  background: conic-gradient(#f2b63c var(--g, 0%), rgb(23 16 31 / 0.6) 0);
+}
+
+[data-button='ult'] span {
+  display: grid;
+  place-items: center;
+  width: 70px;
+  height: 70px;
+  border-radius: 50%;
+  background: #35243f;
+  color: #a897b0;
+  font: 800 25px var(--mincho);
+}
+
+[data-button='ult'].full span {
+  background: #c4252b;
+  color: #fff;
+}
+
+[data-button='ult'].full {
+  animation: ready 0.7s ease-in-out infinite alternate;
+}
+
+@keyframes ready {
+  to {
+    box-shadow: 0 0 0 9px rgb(255 213 107 / 0.55);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-button='ult'].full {
+    animation: none;
+    box-shadow: 0 0 0 6px rgb(255 213 107 / 0.55);
+  }
 }
 
 #controls .on:not(#stick) {
@@ -260,18 +321,31 @@ body {
 }
 
 [data-mode='easy'] #buttons {
-  width: 330px;
-  height: 120px;
+  height: 220px;
 }
 
-[data-mode='easy'] #buttons div {
+[data-mode='easy'] #buttons :is([data-button='attack'], [data-button='jump'], [data-button='special']) {
   bottom: 0;
-  width: 104px;
-  height: 104px;
+  width: 98px;
+  height: 98px;
 }
 
 [data-mode='easy'] #buttons [data-button='attack'] {
-  left: 113px;
+  right: 107px;
+}
+
+[data-mode='easy'] #buttons [data-button='special'] {
+  right: 214px;
+}
+
+[data-mode='easy'] #buttons [data-button='dodge'] {
+  right: 40px;
+  bottom: 112px;
+}
+
+[data-mode='easy'] #buttons [data-button='ult'] {
+  right: 162px;
+  bottom: 112px;
 }
 
 /* 画面の切りかえ */
@@ -314,24 +388,29 @@ body {
 }
 
 .logo h1 {
-  font-size: clamp(48px, 8vw, 96px);
-  font-weight: 900;
-  line-height: 1.15;
-  color: var(--yellow);
+  font: 800 clamp(64px, 10vw, 124px) / 1.05 var(--mincho);
+  color: #fff;
   -webkit-text-stroke: 14px var(--ink);
   paint-order: stroke fill;
   transform: rotate(-4deg);
 }
 
-.logo h1 span {
+.logo h1 > span {
   display: block;
-  margin: 0;
-  color: inherit;
 }
 
-.logo h1 span + span {
-  color: #ff7a4d;
-  font-size: 1.12em;
+.logo h1 > span + span {
+  color: #ff5a3c;
+  font-size: 1.18em;
+}
+
+.logo h1 small {
+  display: block;
+  margin-bottom: -6px;
+  font: 800 20px/1.1 'Hiragino Maru Gothic ProN', system-ui, sans-serif;
+  letter-spacing: 0.5em;
+  color: #ffd56b;
+  -webkit-text-stroke: 6px var(--ink);
 }
 
 .logo p {
@@ -344,7 +423,7 @@ body {
   font-weight: 700;
 }
 
-.logo span {
+.logo p span {
   margin-left: 12px;
   color: var(--yellow);
 }
@@ -361,8 +440,7 @@ body {
 
 .panel h2 {
   text-align: center;
-  font-size: 34px;
-  line-height: 1.25;
+  font: 800 38px/1.25 var(--mincho);
 }
 
 #resultText {
@@ -464,17 +542,33 @@ label:has(:checked) {
 
 .picks canvas,
 .picks i {
-  width: 66px;
-  height: 66px;
+  width: 76px;
+  height: 76px;
 }
 
 .picks i {
-  font: 900 44px/66px system-ui, sans-serif;
+  font: 900 44px/76px system-ui, sans-serif;
   text-align: center;
 }
 
-.picks b {
-  font-size: 15px;
+.picks b,
+#specials dt,
+#specials dd b {
+  font: 800 20px/1.3 var(--mincho);
+}
+
+ruby rt {
+  font: 700 11px/1 'Hiragino Maru Gothic ProN', system-ui, sans-serif;
+}
+
+#specials dt small {
+  margin-left: 10px;
+  font: 15px 'Hiragino Maru Gothic ProN', system-ui, sans-serif;
+}
+
+#specials .ult {
+  grid-column: 1 / -1;
+  color: #a81c22;
 }
 
 .picks small {
@@ -484,8 +578,16 @@ label:has(:checked) {
 
 .row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 10px;
+}
+
+.row.two {
+  grid-template-columns: 1fr 1fr;
+}
+
+.row .plain {
+  font-size: 15px;
 }
 
 .setup .big {
@@ -504,7 +606,6 @@ label:has(:checked) {
 
 #specials dt {
   grid-column: 1 / -1;
-  font-weight: 800;
 }
 
 #specials dd b {

@@ -6,6 +6,8 @@ export interface EasyButtons {
   jump: boolean
   attack: boolean
   special: boolean
+  dodge: boolean
+  ult: boolean
 }
 
 export function createAssist(who: 0 | 1) {
@@ -39,7 +41,7 @@ export function createAssist(who: 0 | 1) {
     const aiming = pressing || me.buffer.attack > 0 || me.buffer.special > 0
     held = pressing
 
-    still = b.x || b.jump || pressing ? 0 : still + 1
+    still = b.x || b.jump || b.dodge || b.ult || pressing ? 0 : still + 1
     const threat =
       (foe.state === 'attack' && near < 160 && Math.abs(dy) < 140) ||
       w.shots.some((s) => s.owner !== who && Math.sign(me.x - s.x) === Math.sign(s.vx) && Math.abs(me.x - s.x) < 170)
@@ -54,6 +56,8 @@ export function createAssist(who: 0 | 1) {
       attack: b.attack,
       special: b.special,
       shield: guard > 0,
+      dodge: b.dodge,
+      ult: b.ult,
     }
   }
 }

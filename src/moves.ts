@@ -27,6 +27,7 @@ export const MOVES = {
   rush: { start: 9, active: 18, end: 16, damage: 9, kb: 5.5, grow: 6.5, angle: 48, box: [-14, -84, 78, 76], dash: 13 },
   rise: { start: 5, active: 22, end: 4, damage: 7, kb: 5.5, grow: 5.5, angle: 74, box: [-44, -118, 88, 120], both: true, lift: 19 },
   burst: { start: 12, active: 7, end: 22, damage: 11, kb: 6, grow: 7.5, angle: 62, box: [-88, -128, 176, 140], both: true },
+  ult: { start: 8, active: 22, end: 28, damage: 24, kb: 8, grow: 7, angle: 45, box: [-30, -170, 330, 180] },
 } satisfies Record<string, Move>
 
 export type MoveName = keyof typeof MOVES

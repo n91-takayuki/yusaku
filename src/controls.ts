@@ -2,8 +2,8 @@ import type { EasyButtons } from './assist'
 import type { Input } from './sim'
 
 export type Mode = 'stick' | 'easy'
-type Button = 'attack' | 'special' | 'jump' | 'shield'
-const KEYS: Record<string, Button> = { Space: 'jump', KeyJ: 'attack', KeyK: 'special', KeyL: 'shield' }
+type Button = 'attack' | 'special' | 'jump' | 'shield' | 'dodge' | 'ult'
+const KEYS: Record<string, Button> = { Space: 'jump', KeyJ: 'attack', KeyK: 'special', KeyL: 'shield', KeyO: 'dodge', KeyI: 'ult' }
 const REACH = 54 // スティックを倒しきる長さ
 
 /** 画面のボタンとキーボードから、今の入力を作る */
@@ -59,7 +59,7 @@ export class Controls {
   /** ボタンは見た目より広く反応させ、いちばん近いものを選ぶ */
   private nearest(e: PointerEvent): Button | null {
     let best: Button | null = null
-    let score = 1.75
+    let score = 1.5
     for (const el of this.root.querySelectorAll<HTMLElement>('[data-button]')) {
       const r = el.getBoundingClientRect()
       if (!r.width) continue
@@ -147,6 +147,8 @@ export class Controls {
       attack: this.pressed('attack'),
       special: this.pressed('special'),
       shield: this.pressed('shield'),
+      dodge: this.pressed('dodge'),
+      ult: this.pressed('ult'),
     }
     this.tapped.clear()
     return input

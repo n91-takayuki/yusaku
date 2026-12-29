@@ -2,12 +2,13 @@ import { FLOOR, idle, type Input, type World } from './sim'
 
 /**
  * CPU の強さ。rate は判断の間隔、guard は守る確率、attack は近くで攻める確率、
+ * dodge は回避、ult は奥義を使う確率。
  * charge はチャンスでためる確率、miss は相手に近づかずにぼんやりする確率
  */
 export const LEVELS = {
-  easy: { rate: 32, guard: 0.05, attack: 0.36, charge: 0.1, miss: 0.35 },
-  normal: { rate: 15, guard: 0.35, attack: 0.62, charge: 0.5, miss: 0 },
-  hard: { rate: 8, guard: 0.6, attack: 0.82, charge: 0.6, miss: 0 },
+  easy: { rate: 32, guard: 0.05, attack: 0.36, charge: 0.1, miss: 0.35, dodge: 0.03, ult: 0.12 },
+  normal: { rate: 15, guard: 0.35, attack: 0.62, charge: 0.5, miss: 0, dodge: 0.18, ult: 0.4 },
+  hard: { rate: 8, guard: 0.6, attack: 0.82, charge: 0.6, miss: 0, dodge: 0.4, ult: 0.7 },
 }
 export type Level = keyof typeof LEVELS
 
@@ -42,7 +43,7 @@ export function createCpu(who: 0 | 1, name: Level = 'normal', random: () => numb
       hold--
       return { ...plan }
     }
-    plan.attack = plan.special = plan.jump = false
+    plan.attack = plan.special = plan.jump = plan.dodge = plan.ult = false
     if (wait-- > 0) return { ...plan }
     wait = Math.round(level.rate * (0.6 + random() * 0.8))
     plan = idle()
@@ -69,6 +70,17 @@ export function createCpu(who: 0 | 1, name: Level = 'normal', random: () => numb
     if (threat && me.ground && random() < level.guard) {
       plan.shield = true
       wait = 16
+      return { ...plan }
+    }
+
+    if (threat && me.dodgeCool <= 0 && random() < level.dodge) {
+      plan.dodge = true
+      plan.x = Math.abs(me.x + to * 170) < FLOOR ? to : 0
+      wait = 12
+      return { ...plan }
+    }
+    if (me.gauge >= 100 && near < 230 && Math.abs(dy) < 80 && foe.safe <= 0 && random() < level.ult) {
+      plan.ult = true
       return { ...plan }
     }
 

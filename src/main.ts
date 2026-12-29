@@ -3,10 +3,12 @@ import { registerSW } from 'virtual:pwa-register'
 import { createAssist } from './assist'
 import { Controls, type Mode } from './controls'
 import { createCpu, LEVELS, type Level } from './cpu'
-import { drawTool, skinOf, View } from './draw'
+import { View } from './draw'
 import { KINDS, type KindName } from './kinds'
 import { createWorld, idle, RULES, step, type World } from './sim'
-import { play, sound, unlock } from './sound'
+import { duckMusic, hurryMusic, music, playMusic, pumpMusic } from './music'
+import { audio, play, sound, unlock } from './sound'
+import { drawWarrior, skinOf } from './warriors'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const store = {
@@ -65,40 +67,48 @@ function face(canvas: HTMLCanvasElement, kind: KindName, who = 0, kinds: [KindNa
   const c = canvas.getContext('2d')!
   c.setTransform(1, 0, 0, 1, 0, 0)
   c.clearRect(0, 0, canvas.width, canvas.height)
-  c.translate(50, 91)
-  c.scale(0.76, 0.76)
-  drawTool(c, kind, skinOf(kinds, who), {})
+  c.translate(kind === 'gougan' ? 74 : 92, 190)
+  c.scale(1.4, 1.4)
+  drawWarrior(c, kind, skinOf(kinds, who))
 }
+const ruby = (text: string, yomi: string) => `<ruby>${text}<rt>${yomi}</rt></ruby>`
 for (const group of ['you', 'foe']) {
   const options = group === 'foe' ? [...NAMES, 'random'] : NAMES
   for (const kind of options) {
     const k = KINDS[kind as KindName]
     const label = document.createElement('label')
     label.innerHTML = `<input type="radio" name="${group}" value="${kind}" />${
-      k ? `<canvas width="100" height="100" aria-hidden="true"></canvas><b>${k.name}</b><small>${k.type}</small>` : '<i aria-hidden="true">？</i><b>おまかせ</b><small>だれが来るか</small>'
+      k ? `<canvas width="200" height="200" aria-hidden="true"></canvas><b>${ruby(k.name, k.yomi)}</b><small>${k.type}</small>` : '<i aria-hidden="true">？</i><b>おまかせ</b><small>だれが来るか</small>'
     }`
     $(group).append(label)
     if (k) face(label.querySelector('canvas')!, kind as KindName)
   }
 }
 const you = choice<KindName>('you', 'guren', NAMES, (v) => {
-  const { tool, name, specials } = KINDS[v]
-  $('specials').innerHTML = `<dt>${name}（${tool}）のわざ</dt>${[
+  const { tool, name, yomi, weapon, specials, ultYomi } = KINDS[v]
+  $('specials').innerHTML = `<dt>${ruby(name, yomi)}<small>${tool}の付喪神・${weapon}</small></dt>${[
     ['そのまま', specials.steam], ['横', specials.rush], ['上', specials.rise], ['下', specials.burst],
-  ].map(([way, move]) => `<dd>${way}<b>${move}</b></dd>`).join('')}`
+  ].map(([way, move]) => `<dd>${way}<b>${move}</b></dd>`).join('')}<dd class="ult">奥義<b>${ruby(specials.ult, ultYomi)}</b></dd>`
 })
 const foe = choice<KindName | 'random'>('foe', 'gougan', [...NAMES, 'random'])
 const level = choice<Level>('level', 'normal', Object.keys(LEVELS))
 choice<Mode>('mode', 'stick', ['stick', 'easy'], (v) => controls.setMode(v))
 const LEVEL_NAMES: Record<Level, string> = { easy: 'よわい', normal: 'ふつう', hard: 'つよい' }
 
-function setSound(on: boolean) {
-  sound.on = on
-  store.set('sound', on ? 'on' : 'off')
-  $('sound').textContent = on ? '音：あり' : '音：なし'
+function toggle(id: string, label: string, target: { on: boolean }, changed?: () => void) {
+  const set = (on: boolean) => {
+    target.on = on
+    store.set(id, on ? 'on' : 'off')
+    for (const el of document.querySelectorAll(`[data-toggle=${id}]`)) el.textContent = `${label}：${on ? 'あり' : 'なし'}`
+    changed?.()
+  }
+  for (const el of document.querySelectorAll(`[data-toggle=${id}]`)) el.addEventListener('click', () => set(!target.on))
+  set(store.get(id) !== 'off')
 }
-$('sound').addEventListener('click', () => setSound(!sound.on))
-setSound(store.get('sound') !== 'off')
+toggle('sound', '効果音', sound)
+toggle('music', '曲', music, () => music.on || playMusic(null))
+// iPad では、画面に触れるまで音を出せない
+addEventListener('pointerup', unlock)
 
 function start() {
   unlock()
@@ -110,6 +120,7 @@ function start() {
   assist = createAssist(0)
   ending = 0
   view.reset()
+  playMusic(null)
   show('play')
 }
 function home() {
@@ -117,6 +128,7 @@ function home() {
   world = demo()
   cpus = [createCpu(0), createCpu(1)]
   view.reset()
+  playMusic(null)
   show('title')
 }
 const pause = () => screen === 'play' && world.phase !== 'over' && show('pause')
@@ -127,7 +139,12 @@ $('resume').addEventListener('click', () => {
   unlock()
   show('play')
 })
-document.addEventListener('visibilitychange', () => document.hidden && pause())
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pause()
+  // ほかのアプリに移ったら、曲も止める
+  if (document.hidden) void audio()?.suspend()
+  else if (audio()) unlock()
+})
 addEventListener('blur', pause)
 
 $('toHelp').addEventListener('click', () => show('help'))
@@ -136,6 +153,7 @@ const cards = [...document.querySelectorAll<HTMLElement>('.card')].map((el) => (
   el,
   damage: el.querySelector<HTMLElement>('.damage')!,
   stocks: [...el.querySelectorAll('.stocks i')],
+  gauge: el.querySelector<HTMLElement>('.gauge')!,
 }))
 const clockText = (frames: number) => {
   const s = Math.ceil(frames / 60)
@@ -143,6 +161,7 @@ const clockText = (frames: number) => {
 }
 const write = (el: HTMLElement, text: string) => el.textContent !== text && (el.textContent = text)
 
+const ultButton = document.querySelector<HTMLElement>('[data-button=ult]')!
 let banner = ''
 let bannerLeft = 0
 function hud() {
@@ -151,8 +170,12 @@ function hud() {
     write(card.damage, f.state === 'gone' ? '--' : `${Math.floor(f.damage)}%`)
     // ダメージがたまるほど、白から赤へ
     card.damage.style.color = `color-mix(in oklab, #ff4a36 ${Math.min(100, f.damage / 1.4)}%, #fff)`
+    card.gauge.style.setProperty('--g', `${f.gauge}%`)
+    card.gauge.classList.toggle('full', f.gauge >= 100)
     card.stocks.forEach((s, n) => s.classList.toggle('lost', n >= f.stocks))
   })
+  ultButton.style.setProperty('--g', `${world.fighters[0].gauge}%`)
+  ultButton.classList.toggle('full', world.fighters[0].gauge >= 100)
   write($('time'), world.sudden ? '延長戦' : clockText(world.time))
   $('time').classList.toggle('hurry', !world.sudden && world.time < 600)
 
@@ -163,10 +186,10 @@ function hud() {
   }
   for (const e of world.events) {
     if (e.type === 'go') {
-      banner = 'はじめ！'
+      banner = '開戦！'
       bannerLeft = 45
     } else if (e.type === 'over') {
-      banner = 'そこまで！'
+      banner = '決着！'
       bannerLeft = 110
     }
   }
@@ -177,7 +200,7 @@ function hud() {
 
 function result() {
   const won = world.winner === 0
-  $('resultTitle').textContent = won ? 'きみの勝ち！' : 'CPUの勝ち'
+  $('resultTitle').textContent = won ? '勝利！' : '敗北…'
   const [a, b] = world.fighters
   $('resultText').textContent = world.sudden
     ? '延長戦で決着'
@@ -195,14 +218,14 @@ function tick() {
     // タイトルのうしろでは、CPU同士が戦う
     if (world.phase === 'over') world = demo()
     step(world, [cpus[0](world), cpus[1](world)])
-    view.react(world.events)
+    view.react(world.events, world)
     return
   }
   if (screen !== 'play') return
   const input = controls.read()
   const mine = world.phase === 'over' ? idle() : controls.mode === 'easy' ? assist(world, input) : input
   step(world, [mine, cpus[1](world)])
-  view.react(world.events)
+  view.react(world.events, world)
   play(world.events)
   hud()
   if (world.phase === 'over' && ++ending > 110) result()
@@ -210,6 +233,16 @@ function tick() {
 
 let last = performance.now()
 let rest = 0
+function score() {
+  if (!music.on) return
+  if (screen === 'pause') return duckMusic(0.25)
+  playMusic(screen === 'play' ? 'battle' : 'title')
+  if (screen === 'play') {
+    hurryMusic(world.sudden || world.time < 1800)
+    duckMusic(world.cutin ? 0.35 : world.phase === 'over' ? 0.3 : 1)
+  }
+  pumpMusic()
+}
 function loop(now: number) {
   // 画面の書きかえ回数が違うiPadでも、同じ速さで進める
   rest += Math.min(100, now - last)
@@ -218,6 +251,7 @@ function loop(now: number) {
     tick()
     rest -= 1000 / 60
   }
+  score()
   view.draw(world, screen === 'pause' || screen === 'result', screen === 'title' || screen === 'help')
   requestAnimationFrame(loop)
 }
@@ -225,5 +259,5 @@ requestAnimationFrame(loop)
 
 document.addEventListener('gesturestart', (e) => e.preventDefault())
 document.querySelectorAll('.rules').forEach((el) => (el.textContent = `${RULES.seconds / 60}分・${RULES.stocks}ストック`))
-if (import.meta.env.DEV) Object.assign(window, { game: () => world, drawTool, skinOf })
+if (import.meta.env.DEV) Object.assign(window, { game: () => world, drawWarrior, skinOf, play })
 registerSW({ immediate: true })

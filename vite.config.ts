@@ -9,8 +9,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['apple-touch-icon.png'],
       manifest: {
-        name: 'ツクモバースト',
-        short_name: 'ツクモバースト',
+        name: '付喪烈戦',
+        short_name: '付喪烈戦',
         lang: 'ja',
         display: 'fullscreen',
         start_url: './',

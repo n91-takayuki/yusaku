@@ -4,6 +4,7 @@ import type { GameEvent } from './sim'
 let ctx: AudioContext | null = null
 let noise: AudioBuffer | null = null
 export const sound = { on: true }
+export const audio = () => ctx
 
 /** iPad では、画面を触ったときに呼ばないと音が出ない */
 export function unlock() {
@@ -52,7 +53,16 @@ export function play(events: GameEvent[]) {
       hiss(900 - k * 500, 0.1 + k * 0.16, 0.5 + k * 0.4)
       tone(260 - k * 90, 55, 0.12 + k * 0.2, 0.35 + k * 0.25)
       tone(1250, 900, 0.16, 0.07, 'square') // やかんの金属音
-    } else if (e.type === 'swing') hiss(1700, 0.09, 0.16)
+    } else if (e.type === 'swing') {
+      hiss(1700, 0.09, 0.16)
+      if (e.move === 'side' || e.move === 'up') tone(2100, 3200, 0.12, 0.04) // 刃の音
+      if (['steam', 'rush', 'rise', 'burst'].includes(e.move)) tone(180, 720, 0.18, 0.13, 'sawtooth')
+    } else if (e.type === 'ult') {
+      hiss(500, 0.5, 0.6)
+      tone(70, 40, 0.9, 0.6, 'sine')
+      tone(330, 1320, 1.1, 0.1, 'sawtooth', 0.1)
+      tone(1760, 1740, 0.5, 0.12, 'triangle', 0.16)
+    } else if (e.type === 'dodge') hiss(900, 0.16, 0.2)
     else if (e.type === 'shot') hiss(4200, 0.24, 0.22)
     else if (e.type === 'jump') tone(280, 560, 0.1, 0.12)
     else if (e.type === 'block') tone(720, 520, 0.1, 0.16, 'square')
