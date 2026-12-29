@@ -3,28 +3,94 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="apple-mobile-web-app-title" content="yusaku" />
-    <meta name="theme-color" content="#1f5f5b" />
+    <meta name="apple-mobile-web-app-title" content="ソラトバシ" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="theme-color" content="#4b3a78" />
     <link rel="icon" href="./icon-192.png" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
-    <title>yusaku</title>
+    <title>ソラトバシ</title>
   </head>
-  <body>
-    <header>
-      <h1>yusaku</h1>
-      <p>開発環境の動作確認</p>
-    </header>
-    <dl>
-      <div><dt>起動のしかた</dt><dd id="mode"></dd></div>
-      <div><dt>オフライン</dt><dd id="offline"></dd></div>
-      <div><dt>最後の入力</dt><dd id="input">まだありません</dd></div>
-      <div><dt>更新日時</dt><dd id="built"></dd></div>
-    </dl>
-    <main>
-      <canvas id="pad" aria-label="指や Apple Pencil で線を書くところ"></canvas>
-      <p id="hint">ここに指や Apple Pencil で線を書いてください</p>
-      <button id="clear" type="button">消す</button>
+  <body data-screen="title">
+    <canvas id="view" aria-hidden="true"></canvas>
+
+    <div id="hud">
+      <div class="card you">
+        <canvas class="face" width="96" height="96" aria-hidden="true"></canvas>
+        <div><b class="damage">0%</b><p class="stocks"><span>きみ</span><i></i><i></i><i></i></p></div>
+      </div>
+      <p id="time">3:00</p>
+      <div class="card cpu">
+        <canvas class="face" width="96" height="96" aria-hidden="true"></canvas>
+        <div><b class="damage">0%</b><p class="stocks"><span>CPU</span><i></i><i></i><i></i></p></div>
+      </div>
+    </div>
+    <p id="banner" aria-live="polite"></p>
+
+    <div id="controls" data-mode="stick">
+      <div id="stick"><div id="knob"></div></div>
+      <div id="arrows"><div id="left">◀</div><div id="right">▶</div></div>
+      <div id="buttons">
+        <div data-button="shield">ガード</div>
+        <div data-button="special">わざ</div>
+        <div data-button="attack">こうげき</div>
+        <div data-button="jump">ジャンプ</div>
+      </div>
+    </div>
+    <button id="pauseButton" type="button">とめる</button>
+
+    <main id="title" class="screen">
+      <div class="logo">
+        <h1>ソラトバシ</h1>
+        <p>やかん 対 やかん <span class="rules"></span></p>
+      </div>
+      <div class="panel">
+        <button class="start big" type="button">たたかう</button>
+        <fieldset>
+          <legend>そうさ</legend>
+          <label><input type="radio" name="mode" value="stick" /><span><b>スティック</b>ねらって戦う</span></label>
+          <label><input type="radio" name="mode" value="easy" /><span><b>かんたん</b>3ボタンで戦う</span></label>
+        </fieldset>
+        <div class="how stick">
+          <p><b>こうげき</b> スティックの向きで技が変わる。長おしで強くなる</p>
+          <p><b>わざ</b> そのまま：湯気／横：突進／上：大ジャンプ／下：まわりに蒸気</p>
+          <p><b>ジャンプ</b> 空中でもう1回とべる</p>
+          <p><b>ガード</b> 押したまま横で回避</p>
+        </div>
+        <div class="how easy">
+          <p><b>こうげき・わざ</b> 相手のいるほうへ自動で出る</p>
+          <p><b>ジャンプ</b> 空中でもう1回とべる</p>
+          <p><b>ガード</b> 立ち止まっていると自動で守る</p>
+          <p><b>落ちそうなとき</b> わざで大ジャンプ</p>
+        </div>
+        <button id="sound" class="plain" type="button"></button>
+      </div>
     </main>
+
+    <section id="pause" class="screen">
+      <div class="panel">
+        <h2>おやすみ中</h2>
+        <button id="resume" class="big" type="button">つづける</button>
+        <fieldset>
+          <legend>そうさ</legend>
+          <label><input type="radio" name="mode2" value="stick" /><span><b>スティック</b>ねらって戦う</span></label>
+          <label><input type="radio" name="mode2" value="easy" /><span><b>かんたん</b>3ボタンで戦う</span></label>
+        </fieldset>
+        <button class="home plain" type="button">やめる</button>
+      </div>
+    </section>
+
+    <section id="result" class="screen">
+      <div class="panel">
+        <h2 id="resultTitle"></h2>
+        <p id="resultText"></p>
+        <div class="score">
+          <div><canvas class="face" width="96" height="96" aria-hidden="true"></canvas><p>きみ</p><p id="scoreYou"></p></div>
+          <div><canvas class="face" width="96" height="96" aria-hidden="true"></canvas><p>CPU</p><p id="scoreCpu"></p></div>
+        </div>
+        <button class="start big" type="button">もう一回</button>
+        <button class="home plain" type="button">はじめの画面へ</button>
+      </div>
+    </section>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>
