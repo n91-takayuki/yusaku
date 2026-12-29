@@ -7,6 +7,9 @@ let noise: AudioBuffer | null = null
 export const sound = { on: true }
 export const audio = () => ctx
 let bus: AudioNode | null = null
+let master: AudioNode | null = null
+/** 曲と効果音を合わせる所。重なっても音割れしない */
+export const mixer = () => master
 
 /** iPad では、画面を触ったときに呼ばないと音が出ない */
 export function unlock() {
@@ -18,8 +21,25 @@ export function unlock() {
   press.threshold.value = -9
   press.ratio.value = 14
   press.attack.value = 0.002
-  press.connect(ctx.destination)
-  bus = press
+  // 大きすぎる所だけを丸めて、1 をこえないようにする
+  const curve = new Float32Array(4097)
+  for (let i = 0; i < 4097; i++) {
+    const v = (i / 2048 - 1) * 2
+    const a = Math.abs(v)
+    curve[i] = Math.sign(v) * (a < 0.7 ? a : 0.7 + 0.27 * Math.tanh((a - 0.7) / 0.27))
+  }
+  const soft = ctx.createWaveShaper()
+  const half = ctx.createGain()
+  half.gain.value = 0.5
+  soft.curve = curve
+  half.connect(soft).connect(ctx.destination)
+  master = half
+  press.connect(master)
+  // 曲に埋もれないように、効果音を前へ出す
+  const front = ctx.createGain()
+  front.gain.value = 2.3
+  front.connect(press)
+  bus = front
   noise = ctx.createBuffer(1, ctx.sampleRate / 2, ctx.sampleRate)
   const data = noise.getChannelData(0)
   for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
@@ -97,18 +117,20 @@ function impact(kind: KindName, tier: 0 | 1 | 2, chain: number, fatal: boolean) 
     if (chain > 4) tone(n * 2, n * 1.98, 0.14, 0.05, 'square')
   }
   if (tier === 0) {
-    hiss(1900, 0.06, 0.3)
-    tone(320, 150, 0.07, 0.2)
+    hiss(2100, 0.09, 2.3)
+    hiss(5200, 0.05, 2.4)
+    tone(420, 170, 0.09, 0.5)
     return
   }
   if (tier === 1) {
-    hiss(850, 0.17, 0.62)
-    tone(210, 58, 0.24, 0.5)
+    hiss(1300, 0.2, 3.4)
+    hiss(4200, 0.08, 3)
+    tone(260, 62, 0.26, 0.85)
   } else {
     tone(150, 34, 0.62, 0.95, 'sine')
     tone(74, 40, 0.34, 0.5, 'square')
-    hiss(480, 0.42, 0.9, 0, 120)
-    hiss(3400, 0.09, 0.5)
+    hiss(620, 0.42, 2, 0, 150)
+    hiss(3400, 0.12, 2)
   }
   const v = tier === 2 ? 1 : 0.55
   if (kind === 'guren') hiss(700, 0.4, 0.45 * v, 0.02, 2600)

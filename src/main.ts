@@ -9,8 +9,8 @@ import { STAGES, type StageName } from './stages'
 import { createAssist3, createCpu3 } from './cpu3'
 import { choose, forget, own, playOwn, recall } from './ownsong'
 import { createWorld3, idle3, step3, type World3 } from './sim3'
-import { createWorld, idle, RULES, STAGE_NAMES, step, type World } from './sim'
-import { duckMusic, hurryMusic, music, playMusic, pumpMusic } from './music'
+import { createWorld, CUTIN, idle, RULES, STAGE_NAMES, step, type World } from './sim'
+import { duckMusic, heatMusic, music, playMusic, pumpMusic, strikeMusic } from './music'
 import { audio, play, sound, unlock } from './sound'
 import { drawWarrior, skinOf } from './warriors'
 import type { World3D } from './world3d'
@@ -313,6 +313,7 @@ function tick() {
   }
   advance(() => play(world.events, world.fighters.map((f) => f.kind) as [KindName, KindName]))
   hud()
+  if (world.events.some((e) => (e.type === 'hit' && (e.tier === 2 || e.fatal)) || e.type === 'ko')) press = 16
   // 撃破の一撃は、当たった瞬間からスローにする
   if (world.events.some((e) => e.type === 'hit' && e.fatal)) slow = 48
   if (world.events.some((e) => e.type === 'ko')) slow = world.phase === 'over' ? 80 : 34
@@ -327,6 +328,9 @@ function tick() {
 
 let last = performance.now()
 let rest = 0
+let cutting = false
+let loud = 0 // 奥義の発動のあと、曲を大きくする残り
+let press = 0 // 強い一撃の音が埋もれないように、曲を下げる残り
 function score() {
   // 自分の曲を選んでいれば、試合中はそれを流す
   const mine = own.name !== '' && music.on && (screen === 'play' || screen === 'pause')
@@ -336,8 +340,18 @@ function score() {
   if (screen === 'pause') return duckMusic(0.25)
   playMusic(screen === 'play' ? 'battle' : screen === 'victory' || screen === 'result' ? 'victory' : 'title')
   if (screen === 'play') {
-    hurryMusic(world.sudden || world.time < 1800)
-    duckMusic(world.cutin ? 0.35 : world.phase === 'over' ? 0.3 : 1)
+    const [me, foe] = world.fighters
+    heatMusic(world.sudden || world.time < 1800 ? 3 : me.stocks === 1 || foe.stocks === 1 ? 2 : me.damage >= 100 || foe.damage >= 100 ? 1 : 0)
+    // 奥義の発動の直前は無音にし、発動と同時に最大の音で戻す
+    const cut = world.cutin
+    if (!cut && cutting) {
+      strikeMusic()
+      loud = 110
+    }
+    cutting = !!cut
+    if (loud > 0) loud--
+    if (press > 0) press--
+    duckMusic(cut ? (cut.t > CUTIN - 34 ? 0 : 0.3) : world.phase === 'over' ? 0.3 : loud > 0 ? 1.3 : press > 0 ? 0.5 : 1)
   }
   pumpMusic()
 }
