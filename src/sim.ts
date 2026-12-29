@@ -1,5 +1,6 @@
 // 試合のルール。画面には何も描かないので、テストで動かせる
 import { KINDS, move, type KindName } from './kinds'
+import { moveBoards, STAGES, type StageName } from './stages'
 import type { Move, MoveName } from './moves'
 
 export const RULES = { stocks: 3, seconds: 180, suddenDamage: 150 }
@@ -63,7 +64,7 @@ export interface Platform {
   thin: boolean
 }
 
-export type ShotKind = 'arrow' | 'rain' | 'spear' | 'trap' | 'clone' | 'fire' | 'wall' | 'wave' | 'hammer'
+export type ShotKind = 'arrow' | 'rain' | 'spear' | 'trap' | 'clone' | 'fire' | 'wall' | 'wave' | 'hammer' | 'tessen' | 'tornado' | 'gale' | 'wisp' | 'ghost' | 'maw'
 /** 飛び道具と設置物 */
 export interface Shot {
   kind: ShotKind
@@ -79,6 +80,7 @@ export interface Shot {
   owner: number
   move: Move
   power: number
+  every?: number // この間隔で何度も当たる
   spent?: boolean // もう当たった（見た目だけ残る）
 }
 
@@ -91,7 +93,10 @@ export type GameEvent =
   | { type: 'ko'; x: number; y: number; who: number }
   | { type: 'go' | 'sudden' | 'over' }
 
+export const STAGE_NAMES = Object.keys(STAGES) as StageName[]
+
 export interface World {
+  stage: StageName
   phase: 'ready' | 'play' | 'over'
   wait: number
   time: number // 残り時間（1/60 秒）
@@ -115,12 +120,12 @@ function fighter(kind: KindName, x: number, face: 1 | -1): Fighter {
   }
 }
 
-export function createWorld(kinds: [KindName, KindName] = ['guren', 'guren']): World {
+export function createWorld(kinds: [KindName, KindName] = ['guren', 'guren'], stage: StageName = 'dusk'): World {
   const roof: Platform = { x: 0, y: 0, half: FLOOR, vx: 0, thin: false }
   const world: World = {
-    phase: 'ready', wait: 150, time: RULES.seconds * 60, sudden: false, clock: 0, cutin: null, freeze: 0,
+    stage, phase: 'ready', wait: 150, time: RULES.seconds * 60, sudden: false, clock: 0, cutin: null, freeze: 0,
     fighters: [fighter(kinds[0], -240, 1), fighter(kinds[1], 240, -1)],
-    plats: [roof, { x: 0, y: -185, half: 115, vx: 0, thin: true }],
+    plats: [roof, ...STAGES[stage].boards.map((b) => ({ x: b.at(0)[0], y: b.at(0)[1], half: b.half, vx: 0, thin: true }))],
     shots: [], events: [], winner: null,
   }
   for (const f of world.fighters) f.ground = roof
@@ -258,15 +263,44 @@ function release(w: World, who: number, m: Move) {
       for (const d of [-1, 1]) put('wave', 40 * d, f.y - 28, { vx: 8 * d * f.face, w: 26, h: 30, life: 44 })
       break
     case 'hammer':
-      put('hammer', 0, -1100, { x: Math.max(-300, Math.min(300, foe.x)), vy: 0, w: 175, h: 90, age: -12, life: 90 })
+      put('hammer', 0, -1100, { x: Math.max(-300, Math.min(300, foe.x)), vy: 0, w: 250, h: 90, age: -12, life: 100 })
       break
     case 'storm': {
       const at = Math.max(-330, Math.min(330, foe.x))
-      for (let i = 0; i < 34; i++) {
-        const dx = (((i * 0.618) % 1) - 0.5) * 380
-        put('rain', 0, -640, { x: at + dx, vx: 1.5, vy: 24, w: 13, h: 34, age: -Math.round(i * 1.7) - 4, life: 34, move: { ...m, kb: 2.4, grow: 0, angle: 80 } })
+      for (let i = 0; i < 52; i++) {
+        const dx = (((i * 0.618) % 1) - 0.5) * 560
+        put('rain', 0, -640, { x: at + dx, vx: 1.5, vy: 24, w: 13, h: 34, age: -Math.round(i * 1.15) - 4, life: 34, move: { ...m, kb: 2.4, grow: 0, angle: 80 } })
       }
-      put('spear', 0, -700, { x: at, vy: 30, w: 105, h: 90, age: -66, life: 30, move: { ...m, damage: 12 } })
+      put('spear', 0, -700, { x: at, vy: 30, w: 150, h: 90, age: -66, life: 40, move: { ...m, damage: 15 } })
+      break
+    }
+    case 'tessen':
+      put('tessen', 44, y, { vx: 15 * f.face, w: 24, h: 20, life: 74 })
+      break
+    case 'tornado':
+      put('tornado', 60, f.ground ? f.y - 62 : f.y - 45, { vx: 4.2 * f.face, w: 38, h: 62, life: 74, every: 9 })
+      break
+    case 'gale':
+      put('gale', 0, -170, { x: Math.max(-320, Math.min(320, foe.x)), w: 175, h: 260, age: -6, life: 90, every: 8 })
+      break
+    case 'wisp': {
+      // 鬼火は2つまで
+      const old = w.shots.filter((s) => s.owner === who && s.kind === 'wisp')
+      if (old.length > 1) w.shots.splice(w.shots.indexOf(old[0]), 1)
+      put('wisp', 30, y - 20, { vx: 3 * f.face, vy: -2, w: 17, h: 17, life: 260 })
+      break
+    }
+    case 'ember':
+      // 蛍火陣：飛んでいる鬼火も、その場ではじける
+      for (const s of w.shots) if (s.owner === who && s.kind === 'wisp') Object.assign(s, { w: 74, h: 74, vx: 0, vy: 0, life: s.age + 10, move: { ...m, damage: 7 } })
+      break
+    case 'parade': {
+      const dir = f.face
+      for (let i = 0; i < 26; i++) {
+        const row = [-40, -110, -190, -75, -150][i % 5]
+        put('ghost', 0, row, { x: -dir * (760 + (i % 3) * 30), vx: dir * (17 + (i % 4) * 2), w: 26, h: 30, age: -Math.round(i * 2.2) - 2, life: 96, move: { ...m, kb: 2.4, grow: 0, angle: 82 } })
+      }
+      put('maw', 0, -130, { x: Math.max(-330, Math.min(330, foe.x)), w: 200, h: 210, age: -72, life: 44, move: { ...m, damage: 15 } })
     }
   }
 }
@@ -582,6 +616,33 @@ function collide(w: World) {
     s.x += s.vx
     s.y += s.vy
     s.vy += s.gravity
+    const mine = w.fighters[s.owner]
+    if (s.kind === 'tessen') {
+      // 途中で折り返し、持ち主の手もとへ戻る
+      if (s.age < 20) s.vx *= 0.93
+      else {
+        if (s.age === 20) s.spent = false
+        const [hx, hy] = [mine.x - s.x, mine.y - 54 - s.y]
+        const d = Math.hypot(hx, hy) || 1
+        const v = Math.min(17, (s.age - 20) * 0.9)
+        s.vx = (hx / d) * v
+        s.vy = (hy / d) * v
+        if (d < 30 || mine.state === 'gone') return false
+      }
+    } else if (s.kind === 'wisp' && s.w < 40) {
+      const d = Math.hypot(other.x - s.x, other.y - 48 - s.y) || 1
+      if (other.state !== 'gone' && s.age > 14) {
+        s.vx += ((other.x - s.x) / d) * 0.17
+        s.vy += ((other.y - 48 - s.y) / d) * 0.17
+      }
+      const v = Math.hypot(s.vx, s.vy)
+      if (v > 4.6) {
+        s.vx *= 4.6 / v
+        s.vy *= 4.6 / v
+      }
+    } else if ((s.kind === 'gale' || s.kind === 'tornado') && other.state !== 'gone' && other.safe <= 0 && Math.abs(other.x - s.x) < s.w + 90 && Math.abs(other.y - s.y) < s.h + 60) {
+      other.x += Math.sign(s.x - other.x) * Math.min(s.kind === 'gale' ? 5 : 2, Math.abs(s.x - other.x))
+    }
     if (s.kind === 'hammer' && !s.spent) {
       // 影が出てから、空の大槌が落ちる
       if (s.age > 26) s.vy = 62
@@ -600,23 +661,38 @@ function collide(w: World) {
       }
       return true
     }
-    if (s.spent) return s.age < s.life
+    if (s.spent && s.kind !== 'tessen') return s.age < s.life
     if (s.kind === 'trap' && s.age > 18 && other.state !== 'gone' && Math.abs(other.x - s.x) < 150 && Math.abs(other.y - s.y) < 90)
       other.x += Math.sign(s.x - other.x) * Math.min(1.9, Math.abs(s.x - other.x)) // 渦に引き込む
     if (s.kind === 'wave' && Math.abs(s.x) > FLOOR && s.y > -60) return false
+    if (s.kind === 'arrow' && w.shots.some((p) => p.owner !== s.owner && (p.kind === 'tessen' || p.kind === 'tornado') && p.age > 0 && Math.abs(p.x - s.x) < p.w + s.w + 14 && Math.abs(p.y - s.y) < p.h + s.h + 14)) return false // 風が矢を払う
+    if (s.kind === 'arrow' && other.kind === 'hayate' && other.state === 'attack' && other.move === 'rush' && Math.abs(other.x - s.x) < 80 && Math.abs(other.y - 48 - s.y) < 70) return false
     // 岩壁は、相手の飛び道具を止める
-    if ((s.kind === 'arrow' || s.kind === 'wave') && walls.some((p) => p.owner !== s.owner && Math.abs(p.x - s.x) < p.w + s.w && Math.abs(p.y - s.y) < p.h + s.h)) {
+    if ((s.kind === 'arrow' || s.kind === 'wave' || s.kind === 'tessen' || s.kind === 'wisp' || s.kind === 'tornado') && walls.some((p) => p.owner !== s.owner && Math.abs(p.x - s.x) < p.w + s.w && Math.abs(p.y - s.y) < p.h + s.h)) {
       w.events.push({ type: 'block', x: s.x, y: s.y, who: target })
       return false
     }
-    const ready = s.kind === 'trap' ? s.age > 18 : s.kind === 'wall' ? s.age < 9 : s.kind === 'clone' ? s.age > 9 : true
+    const ready = s.kind === 'trap' ? s.age > 18 : s.kind === 'wall' ? s.age < 9 : s.kind === 'clone' ? s.age > 9 : s.kind === 'maw' ? s.age > 12 : s.every ? s.age % s.every === 1 : !s.spent
     if (ready && hittable(other) && other.state !== 'held' && overlap(other, s.x - s.w, s.y - s.h, s.w * 2, s.h * 2)) {
       const away = Math.sign(other.x - s.x) || 1
       const dir = s.kind === 'arrow' && Math.abs(s.vx) > 3 ? Math.sign(s.vx) : s.kind === 'wave' ? Math.sign(s.vx) : away
+      if (s.every) {
+        // 巻き込んでいる間は小さく何度も当て、最後に飛ばす
+        const last = s.age + s.every >= s.life - (s.kind === 'tornado' ? s.life * 0.45 : 0)
+        const m = last ? { ...s.move, damage: s.move.damage * (s.kind === 'gale' ? 4 : 2.2) } : { ...s.move, kb: 2.6, grow: 0, angle: 84 }
+        hits.push(() => strike(w, target, m, s.power, dir, other.x, other.y - 48))
+        if (last && s.kind === 'tornado') return false
+        return true
+      }
       hits.push(() => strike(w, target, s.move, s.power, dir, other.x, other.y - 48))
+      if (s.kind === 'tessen' || s.kind === 'maw') {
+        s.spent = true
+        return true
+      }
       if (s.kind !== 'wall' && s.kind !== 'spear') return false
       s.spent = true
     }
+    if (s.kind === 'tornado' && Math.abs(s.x) > FLOOR && s.y > -70) return false
     // 矢は、屋根に刺さって消える
     if ((s.kind === 'arrow' || s.kind === 'rain') && s.vy > 0 && s.y > 0 && Math.abs(s.x) < FLOOR) return false
     if (s.kind === 'spear' && s.y > -60 && Math.abs(s.x) < FLOOR) {
@@ -660,6 +736,7 @@ function judge(w: World) {
     w.events.push({ type: 'ko', x: f.x, y: f.y, who })
     set(f, 'gone')
     f.vx = f.vy = 0
+    w.freeze = 16
   })
   if (a.stocks <= 0 && b.stocks <= 0) return startSudden(w)
   if (a.stocks <= 0) return finish(w, 1)
@@ -707,10 +784,7 @@ export function step(w: World, inputs: [Input, Input]) {
     return
   }
   w.clock++
-  const board = w.plats[1]
-  const x = Math.sin(w.clock / 150) * 210
-  board.vx = x - board.x
-  board.x = x
+  moveBoards(w.stage, w.plats, w.clock)
   for (const who of [0, 1]) {
     if (w.fighters[who].state === 'gone') continue
     control(w, who, inputs[who])

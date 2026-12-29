@@ -1,4 +1,4 @@
-// オリジナル曲「付喪烈戦」。合唱、金管、弦、行進の太鼓による、壮大で厳かな曲。
+// オリジナル曲「付喪烈戦・決戦の章」。重い低音の歩み、歌う弦、金管、合唱で大きく広がる曲。
 // 既存の曲のメロディーや編曲は使わない。音はすべてその場で合成する
 import { audio } from './sound'
 
@@ -6,46 +6,60 @@ type Note = [midi: number, beats: number]
 // 1小節 = 4拍。和音は [ベース, 3つの音]
 const CHORDS: Record<string, [number, number[]]> = {
   Cm: [36, [60, 63, 67]], Ab: [32, [60, 63, 68]], Bb: [34, [62, 65, 70]], Eb: [39, [58, 63, 67]],
-  Fm: [41, [60, 65, 68]], G: [31, [59, 62, 67]], Db: [37, [61, 65, 68]],
+  Fm: [41, [60, 65, 68]], G: [31, [59, 62, 67]], Db: [37, [61, 65, 68]], C: [36, [60, 64, 67]],
 }
 interface Part {
   chords: string[]
   lead?: Note[]
   high?: Note[] // 合唱の上の声
+  strings?: Note[] // 歌う弦
   up?: number // 転調
   drums: 0 | 1 | 2
 }
+// 主題：低く問いかけ、少しずつ高みへ登っていく
 const THEME: Note[] = [
-  [55, 1.5], [60, 0.5], [63, 2], [62, 1], [60, 1], [67, 2],
-  [65, 0.75], [63, 0.25], [60, 3], [62, 1], [65, 1], [70, 2],
-  [67, 2.5], [65, 0.5], [63, 1], [65, 1], [62, 1], [58, 2],
-  [68, 1.5], [67, 0.5], [65, 1], [63, 1], [67, 3], [59, 1],
+  [48, 1], [55, 2], [58, 0.5], [56, 0.5], [55, 2.5], [51, 1.5],
+  [53, 1], [56, 2], [60, 0.5], [58, 0.5], [56, 3], [55, 1],
+  [55, 1], [62, 2], [65, 0.5], [63, 0.5], [62, 2.5], [58, 1.5],
+  [56, 1], [60, 1], [65, 1], [63, 1], [62, 2], [59, 2],
 ]
-const SKY: Note[] = [
-  [72, 4], [74, 2], [75, 2], [72, 4], [74, 4], [75, 2], [79, 2], [77, 4], [80, 2], [77, 2], [79, 4],
+// 歌う弦：主題とは別の、長い旋律
+const SONG: Note[] = [
+  [75, 3], [74, 1], [70, 4], [72, 2], [68, 2], [75, 3], [72, 1],
+  [77, 3], [75, 1], [74, 2], [70, 2], [72, 2], [77, 2], [79, 4],
 ]
-const THEME_CHORDS = ['Cm', 'Cm', 'Ab', 'Bb', 'Eb', 'Bb', 'Fm', 'G']
-const PARTS: Record<'vow' | 'march' | 'hymn' | 'storm' | 'summit', Part> = {
-  // 誓い：合唱と太鼓だけで始まる
-  vow: { chords: ['Cm', 'Ab', 'Fm', 'G'], high: [[67, 3], [68, 1], [67, 2], [63, 2], [65, 3], [63, 1], [62, 4]], drums: 0 },
-  // 行軍：金管の主題
+const THEME_CHORDS = ['Cm', 'Cm', 'Fm', 'Ab', 'Bb', 'Bb', 'Fm', 'G']
+const SONG_CHORDS = ['Cm', 'Bb', 'Ab', 'Ab', 'Fm', 'Bb', 'Fm', 'G']
+const PARTS: Record<'dawn' | 'march' | 'song' | 'siege' | 'summit' | 'triumph', Part> = {
+  // 夜明け前：合唱と、遠い太鼓
+  dawn: { chords: ['Cm', 'Fm', 'Ab', 'G'], high: [[63, 2], [62, 2], [60, 3], [65, 1], [63, 2], [60, 2], [59, 4]], drums: 0 },
   march: { chords: THEME_CHORDS, lead: THEME, drums: 1 },
-  // 讃歌：主題に合唱が重なる
-  hymn: { chords: THEME_CHORDS, lead: THEME, high: SKY, drums: 2 },
-  // 嵐：低い弦が走る
-  storm: {
-    chords: ['Fm', 'Cm', 'Db', 'Ab', 'Fm', 'Cm', 'Db', 'G'],
+  song: { chords: SONG_CHORDS, strings: SONG, drums: 1 },
+  // 攻城：短い金管の合図が重なる
+  siege: {
+    chords: ['Cm', 'Db', 'Cm', 'Db', 'Fm', 'Ab', 'Db', 'G'],
     lead: [
-      [72, 2], [68, 1], [65, 1], [67, 3], [63, 1], [65, 1.5], [68, 0.5], [73, 2], [72, 4],
-      [72, 1], [73, 1], [72, 1], [68, 1], [67, 2], [63, 2], [65, 1], [68, 1], [73, 1], [77, 1], [74, 2], [71, 2],
+      [60, 0.5], [60, 0.5], [67, 1], [66, 0.5], [67, 1.5], [65, 0.5], [65, 0.5], [68, 1], [65, 2],
+      [63, 0.5], [63, 0.5], [72, 1], [70, 0.5], [67, 1.5], [68, 0.5], [68, 0.5], [73, 1], [72, 2],
+      [68, 1], [72, 1], [77, 2], [75, 1], [72, 1], [68, 2], [73, 1.5], [72, 0.5], [70, 1], [68, 1], [71, 2], [74, 2],
     ],
     drums: 2,
   },
-  // 頂：全音上げて、全員で
-  summit: { chords: THEME_CHORDS, lead: THEME, high: SKY, up: 2, drums: 2 },
+  // 頂：全音上げ、主題と歌が同時に鳴る
+  summit: { chords: SONG_CHORDS, lead: SONG.map(([n, b]): Note => [n - 12, b]), strings: SONG, high: SONG, up: 2, drums: 2 },
+  // 勝利：長調のファンファーレ
+  triumph: {
+    chords: ['Ab', 'Bb', 'C', 'C'],
+    lead: [[60, 0.5], [60, 0.5], [63, 1], [68, 2], [62, 0.5], [65, 0.5], [70, 1], [74, 2], [76, 6], [72, 2]],
+    high: [[72, 4], [74, 4], [76, 8]],
+    drums: 2,
+  },
 }
-const BATTLE = ['vow', 'march', 'hymn', 'storm', 'summit', 'storm'] as const
-const TITLE = ['vow', 'march'] as const
+const SONGS = {
+  battle: { order: ['dawn', 'march', 'song', 'siege', 'summit', 'siege'], bpm: 112, volume: 0.62 },
+  title: { order: ['dawn', 'song'], bpm: 88, volume: 0.5 },
+  victory: { order: ['triumph', 'dawn'], bpm: 112, volume: 0.66 },
+} as const
 const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12)
 
 /** 曲を書くための楽器。ctx は本番でも、書き出しのテストでも同じように使える */
@@ -66,7 +80,7 @@ export class Orchestra {
       const d = this.noise.getChannelData(ch)
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1
     }
-    const hall = ctx.createBuffer(2, ctx.sampleRate * 2, ctx.sampleRate)
+    const hall = ctx.createBuffer(2, ctx.sampleRate * 3, ctx.sampleRate)
     for (let ch = 0; ch < 2; ch++) {
       const d = hall.getChannelData(ch)
       for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 3.2
@@ -74,7 +88,7 @@ export class Orchestra {
     const reverb = ctx.createConvolver()
     reverb.buffer = hall
     this.wet = ctx.createGain()
-    this.wet.gain.value = 0.3
+    this.wet.gain.value = 0.36
     this.wet.connect(reverb).connect(this.out)
   }
 
@@ -149,6 +163,30 @@ export class Orchestra {
     lfo.stop(t + length)
     shake.connect(g)
     this.saws(midi, t, length, [-8, 7], shake)
+  }
+
+  /** 歌う弦。少しずつゆれを深くする */
+  sing(midi: number, t: number, length: number, volume: number) {
+    const f = this.filter(t, 1500, 3400, Math.min(0.4, length * 0.4), Math.max(0.3, length * 0.6))
+    f.connect(this.voice(t, length, volume, 0.09, Math.min(0.25, length * 0.3)))
+    const lfo = this.ctx.createOscillator()
+    const depth = this.ctx.createGain()
+    lfo.frequency.value = 5.4
+    depth.gain.setValueAtTime(0, t)
+    depth.gain.linearRampToValueAtTime(15, t + Math.min(0.7, length))
+    lfo.connect(depth)
+    lfo.start(t)
+    lfo.stop(t + length)
+    for (const [shift, d] of [[0, -8], [0, 7], [-12, 2]]) {
+      const o = this.ctx.createOscillator()
+      o.type = 'sawtooth'
+      o.frequency.value = hz(midi + shift)
+      o.detune.value = d
+      depth.connect(o.detune)
+      o.connect(f)
+      o.start(t)
+      o.stop(t + length + 0.02)
+    }
   }
 
   /** 言葉のない合唱。母音「あ」の響きを、2つの共鳴で作る */
@@ -229,12 +267,12 @@ export class Orchestra {
         if (bar === p.chords.length - 1) for (let i = 0; i < 12; i++) this.drum(at + 1 * beat + (i * beat) / 4, 0.08 + i * 0.03, 110)
         return
       }
-      // 弦：「タッカタ」と馬が駆けるような刻み
+      // 弦：重い低音の歩みと、間を埋める細かい刻み
       for (let i = 0; i < 4; i++) {
         const chordTone = notes[[0, 2, 1, 2][i]] - 12
         this.chop(bass + 24 + up, at + i * beat, true)
-        this.chop(chordTone, at + (i + 0.5) * beat, false)
-        this.chop(chordTone, at + (i + 0.75) * beat, false)
+        this.chop(bass + 12 + up, at + i * beat, i % 2 === 0)
+        for (const n of [1, 2, 3]) this.chop(chordTone + (n === 2 ? 12 : 0), at + (i + n / 4) * beat, false)
       }
       this.drum(at, 0.5, 72)
       this.drum(at + 2 * beat, 0.4, 84)
@@ -248,12 +286,13 @@ export class Orchestra {
       if (bar === p.chords.length - 1) for (let i = 8; i < 16; i++) this.drum(at + (i * beat) / 4, 0.12 + (i - 8) * 0.045, 118)
     })
     if (p.lead) line(p.lead, (n, at, length) => this.brass(n, at, length * 0.96, 0.17))
+    if (p.strings) line(p.strings, (n, at, length) => this.sing(n, at, length, p.lead ? 0.07 : 0.11))
     if (p.high) line(p.high, (n, at, length) => this.choir([n, n - 12], at, length, 0.2))
     return p.chords.length
   }
 }
 
-type Song = 'battle' | 'title'
+type Song = keyof typeof SONGS
 let band: Orchestra | null = null
 let song: Song | null = null
 let place = 0
@@ -280,7 +319,7 @@ export function playMusic(name: Song | null) {
 export const hurryMusic = (on: boolean) => (fast = on)
 export function duckMusic(level: number) {
   const ctx = audio()
-  if (band && ctx) band.out.gain.setTargetAtTime(level * (song === 'title' ? 0.5 : 0.62), ctx.currentTime, 0.06)
+  if (band && ctx) band.out.gain.setTargetAtTime(level * (song ? SONGS[song].volume : 0), ctx.currentTime, 0.06)
 }
 
 /** 少し先の小節まで、あらかじめ並べておく。毎コマ呼ぶ */
@@ -289,14 +328,14 @@ export function pumpMusic() {
   if (!ctx || ctx.state !== 'running' || !song || !music.on) return
   if (!band) {
     band = new Orchestra(ctx, ctx.destination)
-    band.out.gain.value = song === 'title' ? 0.5 : 0.62
+    band.out.gain.value = SONGS[song].volume
     next = ctx.currentTime + 0.1
   }
   if (next < ctx.currentTime) next = ctx.currentTime + 0.05
   while (next < ctx.currentTime + 0.35) {
-    const order = song === 'battle' ? BATTLE : TITLE
-    const name = order[song === 'battle' && place >= order.length ? 1 + ((place - 1) % (order.length - 1)) : place % order.length]
-    const bpm = song === 'title' ? 92 : fast ? 144 : 122
+    const { order } = SONGS[song]
+    const name = order[place < order.length ? place : 1 + ((place - 1) % (order.length - 1))]
+    const bpm = fast ? 134 : SONGS[song].bpm
     band.part(name, next, bpm, bar)
     next += 240 / bpm
     if (++bar >= PARTS[name].chords.length) {

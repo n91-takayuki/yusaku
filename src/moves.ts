@@ -21,7 +21,7 @@ export interface Move {
   lift?: number // 上がる速さ
 }
 
-export type Spawn = 'arrow' | 'arrowUp' | 'arrowDown' | 'arrowLow' | 'fan' | 'trap' | 'clone' | 'wall' | 'waves' | 'hammer' | 'storm'
+export type Spawn = 'arrow' | 'arrowUp' | 'arrowDown' | 'arrowLow' | 'fan' | 'trap' | 'clone' | 'wall' | 'waves' | 'hammer' | 'storm' | 'tessen' | 'tornado' | 'gale' | 'wisp' | 'parade' | 'ember'
 
 export const MOVES = {
   jab: { start: 3, active: 4, end: 9, damage: 3, kb: 3.5, grow: 1.5, angle: 35, box: [10, -78, 74, 50] },

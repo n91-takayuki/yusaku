@@ -34,6 +34,18 @@ body {
   user-select: none;
 }
 
+#view3d {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  visibility: hidden;
+}
+
+.solid #view3d {
+  visibility: visible;
+}
+
 #view {
   position: fixed;
   inset: 0;
@@ -380,6 +392,7 @@ body {
 [data-screen='title'] :is(#hud, #controls, #pauseButton, #banner),
 [data-screen='help'] :is(#hud, #controls, #pauseButton, #banner),
 [data-screen='pause'] :is(#controls, #pauseButton, #banner),
+[data-screen='victory'] :is(#hud, #controls, #pauseButton, #banner),
 [data-screen='result'] :is(#hud, #controls, #pauseButton, #banner) {
   display: none;
 }
@@ -396,7 +409,7 @@ body {
 }
 
 .logo h1 {
-  font: 800 clamp(64px, 10vw, 124px) / 1.05 var(--mincho);
+  font: 800 clamp(60px, 9vw, 112px) / 1.05 var(--mincho);
   color: #fff;
   -webkit-text-stroke: 14px var(--ink);
   paint-order: stroke fill;
@@ -531,9 +544,9 @@ label:has(:checked) {
 }
 
 .setup {
-  width: min(500px, 100%);
-  gap: 10px;
-  padding: 16px 20px;
+  width: min(570px, 100%);
+  gap: 7px;
+  padding: 12px 18px;
 }
 
 .levels {
@@ -541,28 +554,53 @@ label:has(:checked) {
 }
 
 .picks {
-  grid-template-columns: repeat(4, 1fr);
+  gap: 7px;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+#stage {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: 14px;
+}
+
+.setup label {
+  min-height: 46px;
+  padding: 3px 4px;
+}
+
+.setup legend {
+  margin-bottom: 1px;
+  font-size: 15px;
+}
+
+#lookNote:empty {
+  display: none;
 }
 
 #you {
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .picks canvas,
 .picks i {
-  width: 76px;
-  height: 76px;
+  width: 62px;
+  height: 62px;
 }
 
 .picks i {
-  font: 900 44px/76px system-ui, sans-serif;
+  font: 900 40px/62px system-ui, sans-serif;
   text-align: center;
 }
 
 .picks b,
 #specials dt,
 #specials dd b {
-  font: 800 20px/1.3 var(--mincho);
+  font: 800 18px/1.25 var(--mincho);
 }
 
 ruby rt {
@@ -583,8 +621,14 @@ ruby rt {
   color: #a81c22;
 }
 
+.picks label:has([value='random']) b {
+  font-size: 14px;
+  white-space: nowrap;
+}
+
 .picks small {
-  font-size: 13px;
+  font-size: 12px;
+  letter-spacing: -0.03em;
   white-space: nowrap;
 }
 
@@ -635,9 +679,13 @@ body:has(#title [name='mode'][value='easy']:checked) .how.easy {
   display: grid;
 }
 
+.score .face {
+  width: min(130px, 100%);
+}
+
 .score {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   text-align: center;
   font-weight: 700;
 }

@@ -29,6 +29,14 @@ const SKINS: Record<KindName, [Skin, Skin]> = {
     { main: '#4b3aa8', dark: '#251a63', light: '#8f7df2', cloth: '#dfe6f5', gold: '#b9c8e8', glow: '#5fe0ff' },
     { main: '#a82f6b', dark: '#5b1238', light: '#f07fb0', cloth: '#f5e2ea', gold: '#f0c98a', glow: '#ff9fe0' },
   ],
+  hayate: [
+    { main: '#1c8f68', dark: '#0b4f40', light: '#74e8ac', cloth: '#f1eee0', gold: '#f0cf5a', glow: '#8dffc4' },
+    { main: '#d07a1e', dark: '#7a3d0c', light: '#ffc46b', cloth: '#f1eee0', gold: '#e9e4d2', glow: '#ffe27a' },
+  ],
+  yugen: [
+    { main: '#4a3568', dark: '#21163a', light: '#a78bd0', cloth: '#d8c9a8', gold: '#c99a3c', glow: '#b8ff5e' },
+    { main: '#7a2438', dark: '#3a0d1c', light: '#d97a8c', cloth: '#d8c9a8', gold: '#c0c6d4', glow: '#ff9a4a' },
+  ],
 }
 export const skinOf = (kinds: [KindName, KindName], who: number) =>
   SKINS[kinds[who]][who === 1 && kinds[0] === kinds[1] ? 1 : 0]
@@ -52,7 +60,7 @@ interface Swing {
   to: number
   reach: number
 }
-const REST: Record<KindName, number> = { guren: -38, gougan: 34, shigure: 8 }
+export const REST: Record<KindName, number> = { guren: -38, gougan: 34, shigure: 8, hayate: -30, yugen: -40 }
 const SWINGS: Record<MoveName, Swing> = {
   jab: { ready: -70, from: -55, to: 18, reach: 16 },
   side: { ready: -165, from: -140, to: 32, reach: 18 },
@@ -77,6 +85,9 @@ const BOW: Partial<Record<MoveName, Swing>> = {
 const SLAM: Swing = { ready: -170, from: -150, to: 52, reach: 14 }
 const swingOf = (kind: KindName, name: MoveName): Swing => {
   if (kind === 'shigure') return BOW[name] ?? SWINGS[name]
+  if (kind === 'yugen' && ['jab', 'side', 'steam', 'rush'].includes(name)) return aim(0, 20) // 鎖を伸ばす
+  if (kind === 'yugen' && (name === 'up' || name === 'airUp')) return aim(-88, 8)
+  if (kind === 'hayate' && name === 'steam') return { ready: -150, from: -120, to: 5, reach: 20 }
   if (kind === 'guren' && name === 'steam') return aim(-82, 14) // 陽炎の構え
   if (kind === 'gougan') {
     if (name === 'burst' || name === 'ult' || name === 'steam') return SLAM
@@ -91,7 +102,7 @@ const ease = (k: number) => 1 - (1 - Math.max(0, Math.min(1, k))) ** 3
 export function swing(kind: KindName, name: MoveName, t: number, start: number, active: number, end: number) {
   const s = swingOf(kind, name)
   const rest = REST[kind]
-  if (kind === 'guren' && name === 'jab' && t >= start && t < start + active) {
+  if ((kind === 'guren' || kind === 'hayate') && name === 'jab' && t >= start && t < start + active) {
     // 三連斬り：上下に斬り返す
     const n = Math.floor((t - start) / 4)
     const k = ease(((t - start) % 4) / 3)
@@ -185,6 +196,70 @@ export const WEAPONS: Record<KindName, (c: Ctx, s: Skin, power: number, time: nu
     c.stroke()
     shape(c, s.gold, () => c.roundRect(3, -10, 7, 21, 2), 3)
     shape(c, s.dark, () => c.roundRect(-22, -4, 26, 9, 3), 3)
+  },
+  // 双つの鉄扇
+  hayate(c, s, power, time) {
+    if (power > 0) {
+      c.globalAlpha = 0.3 + power * 0.4
+      c.lineWidth = 6
+      c.strokeStyle = s.glow
+      for (const r of [80, 94]) {
+        c.beginPath()
+        c.arc(-4, 0, r + Math.sin(time) * 3, -0.6, 0.6)
+        c.stroke()
+      }
+      c.globalAlpha = 1
+    }
+    shape(c, s.cloth, () => {
+      c.moveTo(-8, 0)
+      c.arc(-8, 0, 78, -0.72, 0.72)
+      c.closePath()
+    }, 3.5)
+    c.save()
+    c.clip()
+    c.lineWidth = 15
+    c.strokeStyle = s.main
+    c.beginPath()
+    c.arc(-8, 0, 70, -0.8, 0.8)
+    c.stroke()
+    c.restore()
+    c.lineWidth = 3
+    c.strokeStyle = s.dark
+    for (let a = -0.72; a <= 0.73; a += 0.36) {
+      c.beginPath()
+      c.moveTo(-8, 0)
+      c.lineTo(-8 + Math.cos(a) * 74, Math.sin(a) * 74)
+      c.stroke()
+    }
+    shape(c, s.gold, () => c.arc(-6, 0, 6, 0, TAU), 3)
+  },
+  // 妖火の鎖鎌。鎖の先に小さな提灯がつき、技のときに遠くまで伸びる
+  yugen(c, s, power, time) {
+    const far = 34 + power * 175
+    c.lineWidth = 4
+    for (let x = 12; x < far; x += 11) {
+      c.strokeStyle = (x / 11) & 1 ? s.gold : '#e9e2cf'
+      c.beginPath()
+      c.ellipse(x, Math.sin(x / 22 + time / 4) * (power ? 5 : 9), 6, 3.4, 0, 0, TAU)
+      c.stroke()
+    }
+    c.save()
+    c.translate(far, power ? 0 : 10)
+    if (power > 0) {
+      c.globalAlpha = 0.45
+      shape(c, s.glow, () => c.arc(0, 0, 26 + Math.sin(time) * 3, 0, TAU), 0)
+      c.globalAlpha = 1
+    }
+    shape(c, s.glow, () => c.ellipse(0, 0, 13, 15, 0, 0, TAU), 3.5)
+    shape(c, INK, () => c.roundRect(-8, -18, 16, 6, 2), 0)
+    c.restore()
+    shape(c, s.dark, () => c.roundRect(-30, -4, 44, 8, 3), 3)
+    shape(c, '#eef2f6', () => {
+      c.moveTo(8, -3)
+      c.quadraticCurveTo(14, -44, 58, -46)
+      c.quadraticCurveTo(28, -30, 22, -2)
+      c.closePath()
+    }, 3)
   },
   // 石うすの大槌
   gougan(c, s, power) {
@@ -287,6 +362,62 @@ const HEADS: Record<KindName, (c: Ctx, s: Skin, hurt: boolean, time: number) => 
     shape(c, s.dark, () => poly(c, [[-24, -4], [-14, -4], [-18, 14], [-31, 11]]))
     shape(c, s.gold, () => c.arc(0, -32, 5, 0, TAU), 3)
   },
+  // 扇を立てた鉢金。長い髪を高く結ぶ
+  hayate(c, s, hurt, time) {
+    ribbon(c, -8, -12, 50, 12, '#22304a', time * 1.4, -0.35)
+    c.save()
+    c.translate(1, -14)
+    shape(c, s.cloth, () => {
+      c.moveTo(0, 0)
+      c.arc(0, 0, 37, -Math.PI * 0.86, -Math.PI * 0.14)
+      c.closePath()
+    })
+    c.lineWidth = 7
+    c.strokeStyle = s.main
+    c.beginPath()
+    c.arc(0, 0, 30, -Math.PI * 0.84, -Math.PI * 0.16)
+    c.stroke()
+    c.lineWidth = 2.5
+    c.strokeStyle = s.dark
+    for (let i = 1; i < 5; i++) {
+      const a = -Math.PI * (0.14 + i * 0.144)
+      c.beginPath()
+      c.moveTo(0, 0)
+      c.lineTo(Math.cos(a) * 35, Math.sin(a) * 35)
+      c.stroke()
+    }
+    c.restore()
+    shape(c, INK, () => c.roundRect(-16, -14, 34, 29, 11), 3)
+    eyes(c, 5, 1, s, hurt)
+    shape(c, s.main, () => poly(c, [[-14, 7], [18, 6], [12, 18], [-8, 18]]))
+    shape(c, s.gold, () => c.roundRect(-17, -13, 36, 9, 3), 3)
+  },
+  // 破れ提灯の頭。中の妖火が、目と口からもれる
+  yugen(c, s, hurt, time) {
+    c.globalAlpha = 0.35 + Math.sin(time / 9) * 0.08
+    shape(c, s.glow, () => c.arc(1, -10, 40, 0, TAU), 0)
+    c.globalAlpha = 1
+    shape(c, s.cloth, () => {
+      c.moveTo(-12, -34)
+      c.quadraticCurveTo(-30, -10, -13, 16)
+      c.lineTo(17, 16)
+      c.quadraticCurveTo(33, -10, 15, -34)
+      c.closePath()
+    })
+    c.lineWidth = 2.5
+    c.strokeStyle = '#a58f66'
+    for (const [y, r] of [[-25, 18], [-16, 22], [6, 21]]) {
+      c.beginPath()
+      c.ellipse(1.5, y, r, 4, 0, 0.1, Math.PI - 0.1)
+      c.stroke()
+    }
+    shape(c, INK, () => poly(c, [[-9, -13], [22, -14], [20, 0], [-7, 0]]), 0)
+    eyes(c, 6, -7, s, hurt)
+    // 裂けた口
+    shape(c, s.glow, () => poly(c, [[-10, 5], [-4, 9], [2, 5], [8, 9], [14, 5], [21, 6], [14, 14], [-4, 14]]), 2.5)
+    shape(c, s.dark, () => c.roundRect(-14, -41, 31, 9, 3), 3)
+    shape(c, s.dark, () => c.roundRect(-14, 14, 31, 6, 3), 3)
+  },
   // 石うすを重ねた兜
   gougan(c, s, hurt) {
     shape(c, INK, () => c.roundRect(-17, -8, 37, 22, 6), 3)
@@ -349,10 +480,12 @@ const HEADS: Record<KindName, (c: Ctx, s: Skin, hurt: boolean, time: number) => 
   },
 }
 
-const BUILD: Record<KindName, { shoulder: number; waist: number; limb: number; height: number }> = {
+export const BUILD: Record<KindName, { shoulder: number; waist: number; limb: number; height: number }> = {
   guren: { shoulder: 19, waist: 12, limb: 9, height: 0 },
   gougan: { shoulder: 27, waist: 20, limb: 14, height: -4 },
   shigure: { shoulder: 14, waist: 9, limb: 7, height: 3 },
+  hayate: { shoulder: 15, waist: 9, limb: 7, height: 4 },
+  yugen: { shoulder: 17, waist: 12, limb: 7, height: 2 },
 }
 
 /** 武者を描く。足もとが原点、右向き */
@@ -402,8 +535,11 @@ export function drawWarrior(c: Ctx, kind: KindName, s: Skin, pose: Pose = {}) {
     ribbon(c, lean - 6, neck + 6, 42, 10, s.gold, time + 20, wind + 0.35)
   } else if (kind === 'shigure') {
     ribbon(c, -4, hip - 4, 48, 12, s.light, time + 12, wind + 0.2)
+  } else if (kind === 'hayate') {
+    ribbon(c, lean - 6, neck + 4, 66, 10, s.glow, time * 1.5, wind - 0.1)
+    ribbon(c, -4, hip - 3, 44, 12, s.cloth, time * 1.3 + 15, wind + 0.15)
   } else {
-    shape(c, s.cloth, () => {
+    shape(c, kind === 'yugen' ? s.dark : s.cloth, () => {
       c.moveTo(lean - 10, neck + 4)
       c.lineTo(-34 + Math.sin(time / 9) * 3, -12)
       c.lineTo(-22, -8 + Math.sin(time / 7) * 2)
@@ -413,6 +549,15 @@ export function drawWarrior(c: Ctx, kind: KindName, s: Skin, pose: Pose = {}) {
   }
 
   leg(-1)
+  if (kind === 'hayate') {
+    // うしろの手の扇
+    c.save()
+    c.translate(bx - 6, by + 4)
+    c.rotate(angle + 2.7)
+    c.scale(0.72, 0.72)
+    WEAPONS.hayate(c, s, 0, time)
+    c.restore()
+  }
   limb(c, lean - b.shoulder * 0.6, neck + 6, bx, by, -5, b.limb, s.dark)
   leg(1)
 

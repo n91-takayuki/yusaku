@@ -11,6 +11,7 @@
     <title>付喪烈戦</title>
   </head>
   <body data-screen="title">
+    <canvas id="view3d" aria-hidden="true"></canvas>
     <canvas id="view" aria-hidden="true"></canvas>
 
     <div id="hud">
@@ -48,12 +49,21 @@
       <div class="panel setup">
         <fieldset class="picks" id="you"><legend>きみ</legend></fieldset>
         <fieldset class="picks" id="foe"><legend>あいて</legend></fieldset>
+        <fieldset class="picks" id="stage"><legend>舞台</legend></fieldset>
+        <div class="pair">
+        <fieldset>
+          <legend>見た目</legend>
+          <label><input type="radio" name="look" value="3d" /><b>3D</b></label>
+          <label><input type="radio" name="look" value="2d" /><b>2D</b></label>
+        </fieldset>
         <fieldset class="levels">
           <legend>CPUの強さ</legend>
           <label><input type="radio" name="level" value="easy" /><b>よわい</b></label>
           <label><input type="radio" name="level" value="normal" /><b>ふつう</b></label>
           <label><input type="radio" name="level" value="hard" /><b>つよい</b></label>
         </fieldset>
+        </div>
+        <p id="lookNote" role="status"></p>
         <fieldset>
           <legend>そうさ</legend>
           <label><input type="radio" name="mode" value="stick" /><b>スティック</b></label>

@@ -80,6 +80,10 @@ function ultimate(kind: KindName) {
     tone(65, 260, 1.1, 0.28, 'sawtooth', 0.95) // 竜の声
     tone(98, 330, 1, 0.2, 'square', 1)
   } else if (kind === 'gougan') for (let i = 0; i < 5; i++) tone(95, 42, 0.25, 0.5, 'sine', 1 + i * 0.18) // 地鳴り
+  else if (kind === 'hayate') {
+    hiss(300, 1.4, 0.7, 0.8, 3800) // 風が巻き上がる
+    tone(420, 1700, 1.1, 0.12, 'sine', 0.95)
+  } else if (kind === 'yugen') for (let i = 0; i < 6; i++) tone(620 - i * 70, 560 - i * 70, 0.6, 0.13, 'sine', 0.9 + i * 0.15) // あやしい鈴
   else for (let i = 0; i < 9; i++) tone(880 * 2 ** (i / 6), 860 * 2 ** (i / 6), 0.5, 0.08, 'sine', 0.95 + i * 0.09) // 水の鈴
 }
 
@@ -98,6 +102,8 @@ export function play(events: GameEvent[], kinds: [KindName, KindName]) {
       if (['steam', 'rush', 'rise', 'burst'].includes(e.move)) {
         if (kind === 'guren') hiss(600, 0.35, 0.4, 0, 2400)
         else if (kind === 'gougan') tone(120, 55, 0.35, 0.4)
+        else if (kind === 'hayate') hiss(1400, 0.3, 0.35, 0, 4200)
+        else if (kind === 'yugen') tone(360, 210, 0.4, 0.2, 'sine')
         else tone(740, 1480, 0.22, 0.12, 'sine')
       }
       if (e.move === 'ult' && kind === 'guren') {
@@ -121,7 +127,15 @@ export function play(events: GameEvent[], kinds: [KindName, KindName]) {
     } else if (e.type === 'armor') tone(210, 120, 0.12, 0.25, 'square')
     else if (e.type === 'grab') tone(160, 80, 0.2, 0.4)
     else if (e.type === 'spawn') {
-      if (e.kind === 'arrow') {
+      if (e.kind === 'tessen') hiss(2600, 0.3, 0.3, 0, 900)
+      else if (e.kind === 'tornado') hiss(500, 0.8, 0.45, 0, 1900)
+      else if (e.kind === 'gale') hiss(260, 1.6, 0.9, 0, 1500)
+      else if (e.kind === 'wisp') tone(300, 640, 0.35, 0.16, 'sine')
+      else if (e.kind === 'ghost') tone(520, 240, 0.25, 0.14, 'sine')
+      else if (e.kind === 'maw') {
+        tone(60, 190, 0.5, 0.5, 'sawtooth')
+        boom(0.9, 0.24)
+      } else if (e.kind === 'arrow') {
         tone(520, 180, 0.12, 0.14) // 弦
         hiss(3200, 0.14, 0.2)
       } else if (e.kind === 'rain') hiss(4200, 0.12, 0.22, 0, 900)
@@ -135,11 +149,16 @@ export function play(events: GameEvent[], kinds: [KindName, KindName]) {
     else if (e.type === 'jump') tone(280, 560, 0.1, 0.12)
     else if (e.type === 'block') tone(720, 520, 0.1, 0.16, 'square')
     else if (e.type === 'break') tone(1300, 160, 0.5, 0.3, 'sawtooth')
-    else if (e.type === 'ko') {
-      hiss(300, 0.5, 0.9)
-      tone(900, 45, 0.7, 0.4, 'sawtooth')
+      else if (e.type === 'ko') {
+      // 撃破：爆発、尾を引く音、太鼓の連打
+      boom(1)
+      boom(0.8, 0.2)
+      gong(0.4)
+      tone(1500, 45, 1.1, 0.35, 'sawtooth')
+      hiss(3600, 1.3, 0.45, 0.05, 260)
+      for (let i = 0; i < 5; i++) tone(240, 58, 0.24, 0.5, 'triangle', 0.45 + i * 0.075)
     } else if (e.type === 'go') tone(660, 990, 0.35, 0.25)
     else if (e.type === 'sudden') tone(220, 440, 0.6, 0.3, 'sawtooth')
-    else if (e.type === 'over') [523, 659, 784, 1047].forEach((n, i) => tone(n, n, 0.3, 0.2, 'triangle', 0.3 + i * 0.13))
+    else if (e.type === 'over') gong(0.5, 0.2)
   }
 }

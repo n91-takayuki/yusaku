@@ -2,7 +2,8 @@ import { expect, test } from 'vitest'
 import { createAssist } from './assist'
 import { createCpu, type Level } from './cpu'
 import { KINDS, type KindName } from './kinds'
-import { BLAST, createWorld, CUTIN, idle, launchSpeed, RULES, step, type Input, type World } from './sim'
+import type { StageName } from './stages'
+import { STAGE_NAMES, BLAST, createWorld, CUTIN, idle, launchSpeed, RULES, step, type Input, type World } from './sim'
 
 function started(): World {
   const w = createWorld()
@@ -44,7 +45,7 @@ test('画面の外に出ると1ストック減り、ダメージ0で復帰する
   Object.assign(w.fighters[1], { x: BLAST.right + 1, damage: 90, ground: null })
   run(w, 1)
   expect(w.fighters[1].stocks).toBe(2)
-  run(w, 75)
+  run(w, 92)
   expect(w.fighters[1]).toMatchObject({ damage: 0, state: 'free' })
   expect(w.fighters[1].safe).toBeGreaterThan(0)
 })
@@ -126,7 +127,7 @@ test('奥義はゲージが満タンのときだけ出て、演出のあと当�
   }
 })
 
-test('3体は、戦い方がはっきり違う', () => {
+test('5体は、戦い方がはっきり違う', () => {
   const setup = (a: KindName, b: KindName, gap: number) => {
     const w = createWorld([a, b])
     while (w.phase === 'ready') step(w, [idle(), idle()])
@@ -134,7 +135,7 @@ test('3体は、戦い方がはっきり違う', () => {
     w.fighters[1].x = gap / 2
     return w
   }
-  // 時雨だけが、離れた相手に攻撃を当てられる
+  // 通常の攻撃が離れた相手に届くのは、時雨だけ
   for (const kind of Object.keys(KINDS) as KindName[]) {
     const w = setup(kind, 'guren', 460)
     run(w, 5, { x: 1, attack: true })
@@ -165,8 +166,8 @@ test('3体は、戦い方がはっきり違う', () => {
 })
 
 const NAMES = Object.keys(KINDS) as KindName[]
-function match(kinds: [KindName, KindName], levels: [Level, Level], seed: number) {
-  const w = createWorld(kinds)
+function match(kinds: [KindName, KindName], levels: [Level, Level], seed: number, stage?: StageName) {
+  const w = createWorld(kinds, stage)
   const cpus = levels.map((l, i) => createCpu(i as 0 | 1, l, seeded(seed + i * 99)))
   const kos: number[] = []
   let ults = 0
@@ -185,13 +186,13 @@ test('どのキャラ同士でも決着がつき、自滅や一方的な相性�
   const kos: number[] = []
   let ults = 0
   const rates: number[] = []
-  for (const [a, b] of [['guren', 'gougan'], ['guren', 'shigure'], ['gougan', 'shigure']] as const) {
+  for (const [a, b] of NAMES.flatMap((a, i) => NAMES.slice(i + 1).map((b) => [a, b] as const))) {
     let wins = 0
     const n = 60
     for (let seed = 0; seed < n; seed++) {
       // 左右を入れかえて公平にする
       const flip = seed % 2
-      const m = match(flip ? [b, a] : [a, b], ['normal', 'normal'], seed * 7 + 1)
+      const m = match(flip ? [b, a] : [a, b], ['normal', 'normal'], seed * 7 + 1, STAGE_NAMES[seed % STAGE_NAMES.length])
       if ((m.winner === 0) !== !!flip) wins++
       kos.push(...m.kos)
       ults += m.ults
@@ -199,7 +200,7 @@ test('どのキャラ同士でも決着がつき、自滅や一方的な相性�
     console.log(`${KINDS[a].name} 対 ${KINDS[b].name}: ${wins}勝 / ${n}試合`)
     rates.push(wins / n)
   }
-  console.log(`奥義 1試合 ${(ults / 180).toFixed(1)}回`)
+  console.log(`奥義 1試合 ${(ults / (rates.length * 60)).toFixed(1)}回`)
   for (const rate of rates) {
     expect(rate).toBeGreaterThan(0.25)
     expect(rate).toBeLessThan(0.75)
@@ -207,13 +208,13 @@ test('どのキャラ同士でも決着がつき、自滅や一方的な相性�
   kos.sort((x, y) => x - y)
   console.log(`飛ばされた時の% 中央値 ${kos[kos.length >> 1]} / 25%未満 ${kos.filter((k) => k < 25).length} / ${kos.length}`)
   expect(kos.filter((k) => k < 25).length / kos.length).toBeLessThan(0.1)
-})
+}, 60_000)
 
 test('CPU は、よわい < ふつう < つよい の順に勝つ', () => {
   for (const pair of [['normal', 'easy'], ['hard', 'normal']] as [Level, Level][]) {
     let wins = 0
     for (let seed = 0; seed < 45; seed++) {
-      const kind = NAMES[seed % 3]
+      const kind = NAMES[seed % NAMES.length]
       const flip = seed % 2
       const m = match([kind, kind], flip ? [pair[1], pair[0]] : pair, seed * 5 + 3)
       if ((m.winner === 0) !== !!flip) wins++
@@ -221,7 +222,7 @@ test('CPU は、よわい < ふつう < つよい の順に勝つ', () => {
     console.log(`${pair[0]} 対 ${pair[1]}: ${wins}勝 / 45試合`)
     expect(wins).toBeGreaterThan(30)
   }
-})
+}, 60_000)
 
 test('どのキャラも、がけの外から大ジャンプで戻れる', () => {
   for (const kind of NAMES) {
