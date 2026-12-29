@@ -7,11 +7,10 @@ export const RULES = { stocks: 3, seconds: 180, suddenDamage: 150 }
 export const BLAST = { left: -900, right: 900, top: -760, bottom: 480 }
 export const FLOOR = 440 // 屋根の幅の半分
 
-const BODY = { half: 30, height: 86 }
-const FULL_CHARGE = 60
+export const FULL_CHARGE = 60
 export const CUTIN = 120 // 奥義の前の演出の長さ
 // 先行入力。奥義は、攻撃を受けている間に押しても出るように長めに受け付ける
-const KEYS = ['jump', 'attack', 'special', 'dodge', 'ult'] as const
+export const KEYS = ['jump', 'attack', 'special', 'dodge', 'ult'] as const
 
 export interface Input {
   x: number
@@ -52,6 +51,7 @@ export interface Fighter {
   drop: number // 板をすり抜けている残り
   prev: Input
   dodgeCool: number // 次に回避できるまで
+  blaze: number // 焔纏いの残り
   gauge: number // 奥義ゲージ。100 で使える
   buffer: Record<(typeof KEYS)[number], number>
 }
@@ -85,12 +85,12 @@ export interface Shot {
 }
 
 export type GameEvent =
-  | { type: 'hit'; x: number; y: number; damage: number; speed: number; who: number }
+  | { type: 'hit'; x: number; y: number; z?: number; damage: number; speed: number; who: number }
   | { type: 'ult'; who: number }
-  | { type: 'spawn'; kind: ShotKind; x: number; y: number; who: number }
-  | { type: 'counter' | 'armor' | 'grab' | 'slam' | 'finish' | 'block' | 'dodge' | 'land' | 'jump' | 'break'; x: number; y: number; who: number }
+  | { type: 'spawn'; kind: ShotKind; x: number; y: number; z?: number; who: number }
+  | { type: 'counter' | 'armor' | 'grab' | 'slam' | 'finish' | 'block' | 'dodge' | 'land' | 'jump' | 'break'; x: number; y: number; z?: number; who: number }
   | { type: 'swing'; move: MoveName; who: number }
-  | { type: 'ko'; x: number; y: number; who: number }
+  | { type: 'ko'; x: number; y: number; z?: number; who: number }
   | { type: 'go' | 'sudden' | 'over' }
 
 export const STAGE_NAMES = Object.keys(STAGES) as StageName[]
@@ -111,12 +111,12 @@ export interface World {
   winner: 0 | 1 | null
 }
 
-function fighter(kind: KindName, x: number, face: 1 | -1): Fighter {
+export function fighter(kind: KindName, x: number, face: 1 | -1): Fighter {
   return {
     kind, x, y: 0, vx: 0, vy: 0, face, ground: null, jumps: KINDS[kind].airJumps, damage: 0, stocks: RULES.stocks,
     state: 'free', t: 0, length: 0, move: 'jab', power: 1, hit: false, shield: 50, safe: 0,
     airSpecial: false, airDodge: false, cool: 0, drop: 0, prev: idle(),
-    dodgeCool: 0, gauge: 0, buffer: { jump: 0, attack: 0, special: 0, dodge: 0, ult: 0 },
+    dodgeCool: 0, blaze: 0, gauge: 0, buffer: { jump: 0, attack: 0, special: 0, dodge: 0, ult: 0 },
   }
 }
 
@@ -132,11 +132,16 @@ export function createWorld(kinds: [KindName, KindName] = ['guren', 'guren'], st
   return world
 }
 
-function set(f: Fighter, state: State, length = 0) {
+export function set(f: Fighter, state: State, length = 0) {
   f.state = state
   f.t = 0
   f.length = length
 }
+
+/** 技のダメージの倍率。画面には、さらに100倍した数字を出す */
+export const POWER = 1.7
+/** 焔纏いの間の強さ */
+export const BLAZE = 1.4
 
 /** 試合のテンポ。大きいほど、少ないダメージで場外へ飛ぶ */
 const TEMPO = 1.9
@@ -308,6 +313,8 @@ function release(w: World, who: number, m: Move) {
 function control(w: World, who: number, input: Input) {
   const f = w.fighters[who]
   const k = KINDS[f.kind]
+  const quick = f.blaze > 0 ? 1.25 : 1
+  if (f.blaze > 0) f.blaze--
   for (const key of KEYS) {
     if (input[key] && !f.prev[key]) f.buffer[key] = key === 'ult' ? 36 : 7
     else if (f.buffer[key] > 0) f.buffer[key]--
@@ -320,7 +327,7 @@ function control(w: World, who: number, input: Input) {
   switch (f.state) {
     case 'free':
     case 'helpless': {
-      want = walk * (f.ground ? k.run : k.air)
+      want = walk * (f.ground ? k.run : k.air) * quick
       if (f.state === 'helpless') {
         if (f.ground) set(f, 'free')
         break
@@ -387,6 +394,23 @@ function control(w: World, who: number, input: Input) {
         }
       }
       if (m.spawn && f.t === m.start) release(w, who, m)
+      if (m.buff && f.t === m.start) f.blaze = m.buff
+      if (m.vanish && f.t < m.start + m.active) f.safe = Math.max(f.safe, 2)
+      if (m.behind && f.t === m.start - 3) {
+        const foe = w.fighters[1 - who]
+        // 遠すぎるときは、前へ進むだけ
+        const there = Math.abs(foe.x - f.x) < 420 && Math.abs(foe.y - f.y) < 240 && foe.state !== 'gone'
+        const to = there ? foe.x + (Math.sign(foe.x - f.x) || 1) * 62 : f.x + f.face * 240
+        f.x = f.ground || Math.abs(f.x) < FLOOR ? Math.max(-FLOOR + 14, Math.min(FLOOR - 14, to)) : to
+        if (there) {
+          f.y = Math.min(foe.y, f.ground ? foe.y : 0)
+          if (f.y < -4) f.ground = null
+          f.face = foe.x < f.x ? -1 : 1
+        }
+        f.vx = f.vy = 0
+        f.safe = Math.max(f.safe, 6)
+        w.events.push({ type: 'dodge', x: f.x, y: f.y, who })
+      }
       if (f.move === 'rush' && f.kind === 'guren' && live && f.ground && f.t % 4 === 0)
         w.shots.push({ kind: 'fire', x: f.x - f.face * 30, y: f.y - 14, vx: 0, vy: 0, gravity: 0, w: 15, h: 18, age: 0, life: 70, owner: who, move: { ...m, damage: 1.5, kb: 2.5, grow: 0.5, angle: 80 }, power: 1 })
       // 投げ：かついでから、たたきつける
@@ -412,7 +436,7 @@ function control(w: World, who: number, input: Input) {
         f.hit = f.t === m.start + m.active ? false : f.hit
         break
       }
-      if (f.t >= m.start + m.active + m.end) set(f, f.move === 'rise' && !f.ground ? 'helpless' : 'free')
+      if (f.t >= m.start + m.active + m.end) set(f, f.move === 'rise' && !f.ground && !m.drift ? 'helpless' : 'free')
       break
     }
     case 'hurt':
@@ -527,7 +551,7 @@ function strike(w: World, who: number, m: Move, power: number, dir: number, x: n
       return
     }
     if (own.armor && live && damage < 9) {
-      f.damage = Math.min(999, f.damage + damage)
+      f.damage = Math.min(999, f.damage + damage * POWER)
       w.freeze = 3
       w.events.push({ type: 'armor', x, y, who })
       return
@@ -541,11 +565,12 @@ function strike(w: World, who: number, m: Move, power: number, dir: number, x: n
     if (f.shield <= 0) breakShield(w, who)
     return
   }
-  f.damage = Math.min(999, f.damage + damage)
+  const dealt = damage * POWER * (w.fighters[1 - who].blaze > 0 ? BLAZE : 1)
+  f.damage = Math.min(999, f.damage + dealt)
   // 当てても、当てられてもたまる。奥義自体ではたまらない
   const from = w.fighters[1 - who]
-  if (!m.free) from.gauge = Math.min(100, from.gauge + damage * 0.55)
-  f.gauge = Math.min(100, f.gauge + damage * 0.4)
+  if (!m.free) from.gauge = Math.min(100, from.gauge + damage * 0.95)
+  f.gauge = Math.min(100, f.gauge + damage * 0.7)
   const speed = (launchSpeed(m.kb, m.grow, f.damage, power) * 2) / (1 + KINDS[f.kind].weight)
   let angle = (m.angle * Math.PI) / 180
   if (angle < 0 && f.ground) angle = -angle // 床の上で下に打たれたら、上へはねる
@@ -555,7 +580,7 @@ function strike(w: World, who: number, m: Move, power: number, dir: number, x: n
   f.face = dir > 0 ? -1 : 1
   set(f, 'hurt', Math.round(8 + speed * 1.7))
   w.freeze = Math.min(14, Math.round(3 + speed * 0.4))
-  w.events.push({ type: 'hit', x, y, damage, speed, who })
+  w.events.push({ type: 'hit', x, y, damage: dealt, speed, who })
   // 奥義のとどめは、長く止めて見せる
   if (m.free && speed > 9) {
     w.freeze = 24
@@ -563,8 +588,10 @@ function strike(w: World, who: number, m: Move, power: number, dir: number, x: n
   }
 }
 
-const overlap = (f: Fighter, x: number, y: number, width: number, height: number) =>
-  x < f.x + BODY.half && x + width > f.x - BODY.half && y < f.y && y + height > f.y - BODY.height
+function overlap(f: Fighter, x: number, y: number, width: number, height: number) {
+  const { body } = KINDS[f.kind]
+  return x < f.x + body.half && x + width > f.x - body.half && y < f.y && y + height > f.y - body.height
+}
 
 const hittable = (f: Fighter) => f.state !== 'gone' && f.safe <= 0
 

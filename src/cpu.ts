@@ -234,7 +234,7 @@ export function createCpu(who: 0 | 1, name: Level = 'normal', random: () => numb
     if (me.kind === 'gougan' && near > 130 && near < 340 && Math.abs(dy) < 50 && r < 0.25) {
       plan.special = true
       plan.y = 1
-    } else if (me.kind === 'guren' && near < 150 && Math.abs(dy) < 90 && r < 0.2) {
+    } else if (me.kind === 'guren' && me.blaze <= 0 && near > 200 && r < 0.35) {
       plan.special = true
       plan.y = 1
     } else if (me.kind === 'guren' && near > 140 && near < 330 && Math.abs(dy) < 60 && r < 0.42 && Math.abs(foe.x) < FLOOR - 120) {

@@ -36,6 +36,7 @@
         <div data-button="attack">こうげき</div>
         <div data-button="jump">ジャンプ</div>
         <div data-button="dodge">回避</div>
+        <div data-button="lock" id="lock" class="full">注目</div>
         <div data-button="ult"><span>奥義</span></div>
       </div>
     </div>
@@ -71,7 +72,7 @@
         </fieldset>
         <button class="start big" type="button">たたかう</button>
         <div class="row">
-          <button id="toHelp" class="plain" type="button">あそびかた</button>
+          <button id="toHelp" class="plain" type="button">あそびかた・曲</button>
           <button data-toggle="music" class="plain" type="button"></button>
           <button data-toggle="sound" class="plain" type="button"></button>
         </div>
@@ -88,7 +89,8 @@
           <p><b>ジャンプ</b> 空中でもとべる</p>
           <p><b>ガード</b> 押している間だけ守る</p>
           <p><b>回避</b> スティックの向きへ、すばやくよける</p>
-          <p><b>わざ</b> 向きで4種類。落ちそうなときは上＋わざ</p>
+          <p class="only2"><b>わざ</b> 向きで4種類。落ちそうなときは上＋わざ</p>
+          <p class="only3"><b>わざ</b> そのまま、前、横かうしろで変わる。落ちそうなときは大ジャンプ</p>
         </div>
         <div class="how easy">
           <p><b>こうげき・わざ</b> 相手のいるほうへ自動で出る</p>
@@ -97,7 +99,14 @@
           <p><b>回避</b> 進む向きへ、すばやくよける</p>
           <p><b>落ちそうなとき</b> わざで大ジャンプ</p>
         </div>
+        <p class="only3"><b>カメラ</b> 右側のあいた所をなぞると見回せる。「注目」で相手を追い続ける</p>
         <dl id="specials"></dl>
+        <div class="song">
+          <p id="songName" role="status"></p>
+          <label class="plain">自分の曲を選ぶ<input id="songFile" type="file" accept="audio/*,.mp3,.m4a,.wav" /></label>
+          <button id="songOff" class="plain" type="button" hidden>もとの曲に戻す</button>
+          <small>お持ちの曲ファイルを、この端末の中だけで流します。どこにも送りません。</small>
+        </div>
         <button class="home big" type="button">わかった</button>
       </div>
     </section>

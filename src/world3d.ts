@@ -1,24 +1,26 @@
-// 3D の舞台。キャラが戦う面（z = 0）は 2D とぴったり重なるので、
-// 光や文字などの演出（draw.ts）を、上に重ねてそのまま使える
+// 3D の舞台と、背中越しのカメラ。ルールは sim3.ts、武者は model3d.ts、光は fx3d.ts
 import * as T from 'three'
-import { move, type KindName } from './kinds'
+import { Effects } from './fx3d'
+import { KINDS, move, type KindName } from './kinds'
 import { fanShape, solid, toon, block, Warrior3D, weapon3d } from './model3d'
 import { SCENERY } from './scenery'
-import type { Fighter, Shot, World } from './sim'
+import { ARENA, type Fighter3, type Shot3, type World3 } from './sim3'
+import type { GameEvent } from './sim'
 import type { StageName } from './stages'
 import { skinOf, type Pose, type Skin } from './warriors'
 
-const FOV = 34
+const FOV = 52
 export interface Body {
   pose: Pose
   flash: boolean
   hide: boolean
 }
-export interface Camera2D {
+/** 画面のどこに見えるか。front が false なら、カメラのうしろ */
+export interface Spot {
   x: number
   y: number
-  zoom: number
-  shake: number
+  front: boolean
+  scale: number
 }
 
 const glowing = (color: string, opacity = 1) =>
@@ -27,17 +29,27 @@ const glowing = (color: string, opacity = 1) =>
 export class World3D {
   private gl: T.WebGLRenderer
   private scene = new T.Scene()
-  private camera = new T.PerspectiveCamera(FOV, 1, 10, 9000)
+  private camera = new T.PerspectiveCamera(FOV, 1, 12, 14000)
   private sun = new T.DirectionalLight('#fff', 2.6)
   private fill = new T.HemisphereLight('#fff', '#888', 1.5)
   private set = new T.Group() // 舞台
-  private boards: T.Group[] = []
   private weather?: T.Points
+  readonly fx = new Effects()
+  /** カメラの向き。スティックの「奥」がこの向きになる */
+  yaw = 0
+  /** 相手に注目しているか */
+  lock = true
+  private pitch = 0.3
+  private tops: { o: T.Group; m: T.Material[]; x: number; y: number; z: number; half: number }[] = []
+  private eye = new T.Vector3(0, 300, -700)
+  private look = new T.Vector3()
+  private shake = 0
+  private seen = ['', ''] // 同じ技の光を、2度出さないため
   private stage?: StageName
   private people: (Warrior3D | undefined)[] = []
   private skins: Skin[] = []
   private shadows: Warrior3D[] = [] // 残像
-  private shots = new Map<Shot, { o: T.Object3D; tick: (s: Shot, frame: number) => void }>()
+  private shots = new Map<Shot3, { o: T.Object3D; tick: (s: Shot3, frame: number) => void }>()
   private dragons: { o: T.Group; bones: T.InstancedMesh[]; head: T.Group }[] = []
   private w = 1
   private h = 1
@@ -52,11 +64,11 @@ export class World3D {
     this.gl.shadowMap.type = T.PCFShadowMap
     this.sun.position.set(-420, 900, 620)
     this.sun.castShadow = true
-    this.sun.shadow.mapSize.set(1024, 1024)
-    Object.assign(this.sun.shadow.camera, { left: -760, right: 760, top: 760, bottom: -400, near: 100, far: 2400 })
+    this.sun.shadow.mapSize.set(1536, 1536)
+    Object.assign(this.sun.shadow.camera, { left: -800, right: 800, top: 800, bottom: -800, near: 100, far: 2600 })
     this.sun.shadow.bias = -0.002
     this.sun.shadow.normalBias = 3
-    this.scene.add(this.sun, this.fill, this.set)
+    this.scene.add(this.sun, this.fill, this.set, this.fx.root)
     new ResizeObserver(() => this.resize()).observe(canvas)
     this.resize()
   }
@@ -73,163 +85,202 @@ export class World3D {
     o.traverse((c) => (c as T.Mesh).geometry?.dispose())
   }
 
-  private build(stage: StageName, plats: World['plats']) {
+  private build(stage: StageName, w: World3) {
     this.stage = stage
     for (const c of [...this.set.children]) this.drop(c)
-    this.boards = []
     this.weather = undefined
+    this.tops = []
     const t = SCENERY[stage]
     const s = this.set
     this.sun.color.set(t.light)
     this.fill.color.set(t.light)
     this.fill.groundColor.set(t.shade)
 
-    // 空
+    // 空。ぐるりと囲む大きな球の内側に描く
     const c = document.createElement('canvas')
     c.width = 4
-    c.height = 256
+    c.height = 512
     const g2 = c.getContext('2d')!
-    const g = g2.createLinearGradient(0, 0, 0, 256)
-    t.sky.forEach((color, i) => g.addColorStop([0, 0.3, 0.52, 0.66][i], color))
+    const g = g2.createLinearGradient(0, 0, 0, 512)
+    t.sky.forEach((color, i) => g.addColorStop([0.12, 0.34, 0.46, 0.54][i], color))
     g2.fillStyle = g
-    g2.fillRect(0, 0, 4, 256)
-    const sky = new T.CanvasTexture(c)
-    sky.colorSpace = T.SRGBColorSpace
-    this.scene.background = sky
-    this.scene.fog = new T.Fog(t.sky[2], 2600, 6800)
+    g2.fillRect(0, 0, 4, 512)
+    const paint = new T.CanvasTexture(c)
+    paint.colorSpace = T.SRGBColorSpace
+    const dome = new T.Mesh(new T.SphereGeometry(9000, 32, 24), new T.MeshBasicMaterial({ map: paint, side: T.BackSide, fog: false, depthWrite: false }))
+    dome.name = 'sky'
+    dome.renderOrder = -10
+    s.add(dome)
+    this.scene.background = new T.Color(t.sky[3])
+    this.scene.fog = new T.Fog(t.sky[2], 2400, 8000)
 
-    const orb = new T.Mesh(new T.CircleGeometry(t.orbAt[2] * 4.6, 48), new T.MeshBasicMaterial({ color: t.orb, fog: false }))
-    orb.position.set((t.orbAt[0] - 0.5) * 4200, (0.62 - t.orbAt[1]) * 3400 + 200, -4600)
+    const orb = new T.Mesh(new T.CircleGeometry(t.orbAt[2] * 6, 48), new T.MeshBasicMaterial({ color: t.orb, fog: false }))
+    orb.position.set(-900, stage === 'dusk' ? 900 : 2600, 7600)
+    orb.lookAt(0, 0, 0)
     s.add(orb)
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < 16; i++) {
       const cloud = new T.Group()
-      const m = new T.MeshBasicMaterial({ color: i % 2 ? t.sky[3] : t.sky[1], transparent: true, opacity: 0.55, fog: false })
-      for (const [x, y, w] of [[0, 0, 900], [130, 62, 470], [-190, -58, 520]]) {
-        const bar = new T.Mesh(new T.CapsuleGeometry(30, w, 4, 10), m)
+      const m = new T.MeshBasicMaterial({ color: i % 2 ? t.sky[3] : t.sky[1], transparent: true, opacity: 0.5, fog: false, depthWrite: false })
+      for (const [x, y, wide] of [[0, 0, 1300], [190, 90, 680], [-270, -84, 740]]) {
+        const bar = new T.Mesh(new T.CapsuleGeometry(44, wide, 4, 10), m)
         bar.rotation.z = Math.PI / 2
         bar.position.set(x, y, 0)
         cloud.add(bar)
       }
-      cloud.position.set(((i * 0.618) % 1) * 6400 - 3200, 260 + ((i * 0.37) % 1) * 1500, -3600 - (i % 3) * 300)
+      const a = i * 2.399
+      cloud.position.set(Math.sin(a) * 7000, 700 + ((i * 0.37) % 1) * 2600, Math.cos(a) * 7000)
+      cloud.lookAt(0, cloud.position.y, 0)
       s.add(cloud)
     }
 
-    // 遠くの景色
-    const lambert = (color: string) => new T.MeshToonMaterial({ color })
+    const matte = (color: string) => new T.MeshToonMaterial({ color })
+    const place = (o: T.Object3D, a: number, d: number, y: number) => {
+      o.position.set(Math.sin(a) * d, y, Math.cos(a) * d)
+      o.rotation.y = a
+      s.add(o)
+    }
+    /** 重ね屋根の塔 */
+    const tower = (floors: number, size: number) => {
+      const o = new T.Group()
+      for (let i = 0; i < floors; i++) {
+        const k = 1 - i * 0.17
+        const wall = new T.Mesh(new T.BoxGeometry(size * k, size * 0.5, size * k), matte(stage === 'lake' ? '#8d2c26' : '#efe3cf'))
+        wall.position.y = i * size * 0.72
+        const roof = new T.Mesh(new T.CylinderGeometry(size * k * 0.42, size * k * 1.06, size * 0.27, 4), matte(t.tile))
+        roof.rotation.y = Math.PI / 4
+        roof.position.y = i * size * 0.72 + size * 0.38
+        o.add(wall, roof)
+        if (stage === 'snow') {
+          const cap = new T.Mesh(new T.CylinderGeometry(size * k * 0.4, size * k * 0.95, size * 0.2, 4), matte('#ffffff'))
+          cap.rotation.y = Math.PI / 4
+          cap.position.y = i * size * 0.72 + size * 0.45
+          o.add(cap)
+        }
+        for (const side of [0, 1, 2, 3]) {
+          const lit = new T.Mesh(new T.PlaneGeometry(size * k * 0.5, size * 0.16), new T.MeshBasicMaterial({ color: t.lamp }))
+          lit.position.set(Math.sin((side * Math.PI) / 2) * size * k * 0.505, i * size * 0.72, Math.cos((side * Math.PI) / 2) * size * k * 0.505)
+          lit.rotation.y = (side * Math.PI) / 2
+          o.add(lit)
+        }
+      }
+      return o
+    }
     if (stage === 'lake') {
-      const water = new T.Mesh(new T.PlaneGeometry(12000, 9000), new T.MeshBasicMaterial({ color: '#15356a' }))
+      const water = new T.Mesh(new T.CircleGeometry(9000, 48), new T.MeshBasicMaterial({ color: '#15356a' }))
       water.rotation.x = -Math.PI / 2
-      water.position.set(0, -520, -2600)
+      water.position.y = -760
       s.add(water)
-      for (let i = 0; i < 16; i++) {
-        const shine = new T.Mesh(new T.PlaneGeometry(150 + i * 26, 16), new T.MeshBasicMaterial({ color: t.orb, transparent: true, opacity: 0.55 - i * 0.025 }))
+      for (let i = 0; i < 20; i++) {
+        const shine = new T.Mesh(new T.PlaneGeometry(220 + i * 34, 22), new T.MeshBasicMaterial({ color: t.orb, transparent: true, opacity: 0.5 - i * 0.02 }))
         shine.rotation.x = -Math.PI / 2
-        shine.position.set(-640 + Math.sin(i * 2.4) * 46, -516, -3300 + i * 150)
+        shine.position.set(-560 + Math.sin(i * 2.4) * 60, -754, 5600 - i * 210)
         s.add(shine)
       }
-      for (let i = 0; i < 13; i++) {
-        const hill = new T.Mesh(new T.ConeGeometry(480 + (i % 4) * 130, 520 + (i % 5) * 170, 7), lambert(t.far[i % 2]))
-        hill.position.set((i - 6) * 640, -330, -3900 - (i % 3) * 260)
-        hill.rotation.y = i
-        s.add(hill)
+      for (let i = 0; i < 26; i++) {
+        const hill = new T.Mesh(new T.ConeGeometry(760 + (i % 4) * 190, 900 + (i % 5) * 280, 7), matte(t.far[i % 2]))
+        place(hill, (i / 26) * Math.PI * 2, 5600 + (i % 3) * 420, -420)
       }
-    } else
-      for (let row = 0; row < 3; row++)
-        for (let i = -5; i <= 5; i++) {
-          // 町の屋根
-          const house = new T.Group()
-          const size = 210 + ((i * i * 7 + row * 13) % 5) * 22
-          const roof = new T.Mesh(new T.ConeGeometry(size, 130, 4), lambert(row % 2 ? t.far[0] : t.far[1]))
-          roof.rotation.y = Math.PI / 4
-          const wall = new T.Mesh(new T.BoxGeometry(size, 420, size), lambert(t.far[1]))
-          wall.position.y = -260
-          house.add(roof, wall)
-          if (stage === 'snow') {
-            const cap = new T.Mesh(new T.ConeGeometry(size * 0.86, 116, 4), lambert('#ffffff'))
-            cap.rotation.y = Math.PI / 4
-            cap.position.y = 16
-            house.add(cap)
-          }
-          house.position.set(i * 470 + (row % 2) * 230, -430 - ((i + 9 + row) % 3) * 60 - row * 26, -760 - row * 680)
-          s.add(house)
+      for (const [a, d] of [[0.7, 2500], [2.5, 2900], [4.4, 2300]]) place(tower(4, 420), a, d, -640)
+    } else {
+      for (let i = 0; i < 74; i++) {
+        const size = 300 + ((i * i * 7) % 5) * 36
+        const house = new T.Group()
+        const roof = new T.Mesh(new T.ConeGeometry(size, 190, 4), matte(i % 2 ? t.far[0] : t.far[1]))
+        roof.rotation.y = Math.PI / 4
+        const wall = new T.Mesh(new T.BoxGeometry(size * 1.05, 700, size * 1.05), matte(t.far[1]))
+        wall.position.y = -440
+        house.add(roof, wall)
+        if (stage === 'snow') {
+          const cap = new T.Mesh(new T.ConeGeometry(size * 0.88, 170, 4), matte('#ffffff'))
+          cap.rotation.y = Math.PI / 4
+          cap.position.y = 22
+          house.add(cap)
         }
+        place(house, i * 2.399, 1500 + Math.sqrt(i / 74) * 4600, -780 + ((i * 13) % 7) * 34)
+      }
+      place(tower(5, 640), 0.42, 3300, -500)
+      place(tower(3, 460), 2.7, 2600, -560)
+      place(tower(4, 480), 4.5, 3000, -600)
+    }
 
-    // 戦う屋根
-    const { half } = plats[0]
-    const depth = 330
+    // 戦う屋上
+    const wide = ARENA * 2
     const flat = (m: T.Mesh) => {
       m.receiveShadow = true
       return m
     }
     const tile = toon(t.tile)
-    const lightTile = toon(t.tileLight)
-    s.add(flat(solid(block(half * 2 + 30, 46, depth), tile, 0, -33)))
-    s.add(flat(solid(block(half * 2 + 8, 12, depth + 8), toon(t.cap), 0, -6)))
-    const rows = Math.floor((half * 2) / 40)
-    const tube = new T.CylinderGeometry(13, 13, depth + 22, 12)
-    tube.rotateX(Math.PI / 2)
-    for (let i = 0; i <= rows; i++) s.add(solid(tube, lightTile, -half + 20 + (i * (half * 2 - 40)) / rows, -58, 0))
-    if (stage !== 'snow')
-      for (let i = 0; i < rows; i++) {
-        // 上面の瓦のすじ
-        const rib = flat(new T.Mesh(new T.BoxGeometry(5, 3, depth - 8), toon(t.tileLight)))
-        rib.position.set(-half + 40 + i * 40, 0.4, 0)
+    s.add(flat(solid(block(wide + 40, 46, wide + 40), tile, 0, -34)))
+    s.add(flat(solid(block(wide + 10, 12, wide + 10), toon(t.cap), 0, -6)))
+    if (stage !== 'snow') {
+      // 床板のすじと、中央の紋
+      const line = toon(t.tileLight)
+      for (let i = -9; i <= 9; i++) {
+        const rib = flat(new T.Mesh(new T.BoxGeometry(5, 3, wide - 40), line))
+        rib.position.set(i * 54, 0.2, 0)
         s.add(rib)
       }
-    const under = block(half * 2 - 120, 150, depth * 0.72, 0.55)
-    s.add(solid(under, toon(t.base), 0, -146))
-    for (let x = -240; x <= 240; x += 80) s.add(solid(new T.CylinderGeometry(9, 9, 110, 8), toon(t.beam), x, -122, depth * 0.36))
-    for (const side of [-1, 1])
-      for (const z of [-depth / 2 + 16, depth / 2 - 16]) {
-        const tip = solid(new T.ConeGeometry(20, 82, 4), tile, side * (half + 24), -14, z)
-        tip.rotation.z = side * -1.05
-        s.add(tip)
-      }
-    // うしろの飾り。戦いのじゃまにならない奥に置く
-    const post = toon(stage === 'lake' ? '#c23a2c' : t.beam)
-    for (let i = 0; i <= 8; i++) s.add(solid(new T.CylinderGeometry(6, 6, 62, 10), post, -half + 24 + (i * (half * 2 - 48)) / 8, 30, -depth / 2 + 14))
-    for (const y of [36, 60]) {
-      const rail = solid(new T.CylinderGeometry(4.5, 4.5, half * 2 - 30, 8), post, 0, y, -depth / 2 + 14)
-      rail.rotation.z = Math.PI / 2
-      s.add(rail)
+    } else s.add(flat(solid(block(wide + 26, 12, wide + 26), toon('#ffffff', 0.1), 0, -5.5)))
+    for (const [r1, r2] of [[196, 208], [150, 156]]) {
+      const crest = new T.Mesh(new T.RingGeometry(r1, r2, 64), new T.MeshBasicMaterial({ color: t.lamp, transparent: true, opacity: 0.8 }))
+      crest.rotation.x = -Math.PI / 2
+      crest.position.y = 2.6
+      s.add(crest)
     }
-    for (const side of [-1, 1]) {
+    for (let i = 0; i < 4; i++) {
+      // ふちの光る線。落ちるところが分かるようにする
+      const rim = new T.Mesh(new T.BoxGeometry(wide + 8, 5, 7), new T.MeshBasicMaterial({ color: t.lamp }))
+      const a = (i * Math.PI) / 2
+      rim.position.set(Math.sin(a) * ARENA, 3, Math.cos(a) * ARENA)
+      rim.rotation.y = a
+      s.add(rim)
+      const eave = new T.Group()
+      const tube = new T.CylinderGeometry(14, 14, 60, 10)
+      tube.rotateX(Math.PI / 2)
+      const many = new T.InstancedMesh(tube, toon(t.tileLight), 26)
+      const m4 = new T.Matrix4()
+      for (let k = 0; k < 26; k++) many.setMatrixAt(k, m4.makeTranslation((k - 12.5) * 41, -60, ARENA + 6))
+      eave.add(many)
+      eave.rotation.y = a
+      s.add(eave)
+      const post = toon(stage === 'lake' ? '#c23a2c' : t.beam)
       const lamp = new T.Group()
-      lamp.add(solid(new T.CylinderGeometry(7, 9, 130, 8), post, 0, 65))
-      lamp.add(solid(new T.SphereGeometry(24, 16, 12), toon(t.lamp, 0.75), 0, 148))
-      lamp.add(solid(new T.CylinderGeometry(13, 13, 7), toon(t.tileDark), 0, 172))
-      lamp.position.set(side * (half - 60), 0, -depth / 2 + 44)
+      lamp.add(solid(new T.CylinderGeometry(9, 12, 170, 10), post, 0, 85))
+      lamp.add(solid(new T.SphereGeometry(32, 18, 14), toon(t.lamp, 0.8), 0, 192))
+      lamp.add(solid(new T.CylinderGeometry(17, 17, 9), toon(t.tileDark), 0, 224))
+      const d = ARENA - 24
+      lamp.position.set(i < 2 ? d : -d, 0, i % 2 ? d : -d)
       s.add(lamp)
     }
-    if (stage === 'snow') {
-      const white = toon('#ffffff', 0.12)
-      s.add(flat(solid(block(half * 2 + 14, 12, depth + 16), white, 0, -5.5)))
-      for (let i = 0; i < 12; i++) {
-        const drift = solid(new T.SphereGeometry(40, 12, 8), white, -half + i * (half / 5.6), -9, depth / 2 - 6)
-        drift.scale.set(1.3, 0.38 + (i % 3) * 0.1, 0.5)
-        s.add(drift)
-      }
+    // 屋上の下は、天守そのもの
+    for (let i = 0; i < 3; i++) {
+      const k = 0.86 + i * 0.13
+      s.add(solid(new T.BoxGeometry(wide * k * 0.86, 230, wide * k * 0.86), toon(t.base), 0, -170 - i * 330))
+      const roof = solid(new T.CylinderGeometry(wide * k * 0.62, wide * k * 0.86, 120, 4), tile, 0, -340 - i * 330)
+      roof.rotation.y = Math.PI / 4
+      s.add(roof)
     }
-    for (const p of plats.slice(1)) {
+    // 乗れる足場
+    for (const p of w.tops) {
       const b = new T.Group()
-      b.add(flat(solid(block(p.half * 2, 16, 130), toon(t.board), 0, -8)))
-      if (stage === 'snow') b.add(flat(solid(block(p.half * 2 - 6, 7, 124), toon('#ffffff', 0.12), 0, 0)))
-      for (const x of [-1, 1]) {
-        b.add(solid(new T.CylinderGeometry(2, 2, 30, 6), toon(t.tileDark), x * (p.half - 14), -28))
-        const lamp = solid(new T.SphereGeometry(20, 16, 12), toon(t.lamp, 0.7), x * (p.half - 14), -56)
-        lamp.scale.y = 1.2
-        b.add(lamp)
-      }
-      this.boards.push(b)
+      b.add(flat(solid(block(p.half * 2, 18, p.half * 2), toon(t.board), 0, -9)))
+      if (stage === 'snow') b.add(flat(solid(block(p.half * 2 - 8, 8, p.half * 2 - 8), toon('#ffffff', 0.1))))
+      for (const x of [-1, 1])
+        for (const z of [-1, 1]) b.add(solid(new T.CylinderGeometry(6, 7, -p.y, 8), toon(t.beam), x * (p.half - 14), p.y / 2 - 9, z * (p.half - 14)))
+      b.position.set(p.x, -p.y, p.z)
       s.add(b)
+      const m = new Set<T.Material>()
+      b.traverse((o) => (o as T.Mesh).material instanceof T.MeshToonMaterial && m.add((o as T.Mesh).material as T.Material))
+      for (const each of m) each.transparent = true
+      this.tops.push({ o: b, m: [...m], x: p.x, y: -p.y, z: p.z, half: p.half })
     }
     if (stage !== 'dusk') {
-      const n = stage === 'snow' ? 420 : 70
+      const n = stage === 'snow' ? 700 : 130
       const at = new Float32Array(n * 3)
-      for (let i = 0; i < n; i++) at.set([(((i * 0.618) % 1) - 0.5) * 2600, ((i * 0.377) % 1) * 1500 - 420, ((i * 0.271) % 1) * 1500 - 1050], i * 3)
+      for (let i = 0; i < n; i++) at.set([(((i * 0.618) % 1) - 0.5) * 2600, ((i * 0.377) % 1) * 1200 - 200, (((i * 0.271) % 1) - 0.5) * 2600], i * 3)
       const geo = new T.BufferGeometry()
       geo.setAttribute('position', new T.BufferAttribute(at, 3))
-      this.weather = new T.Points(geo, new T.PointsMaterial({ color: stage === 'snow' ? '#fff' : '#d8ff8a', size: stage === 'snow' ? 9 : 11, transparent: true, opacity: 0.9, fog: false }))
+      this.weather = new T.Points(geo, new T.PointsMaterial({ color: stage === 'snow' ? '#fff' : '#d8ff8a', size: 9, transparent: true, opacity: 0.9, fog: false }))
       this.weather.frustumCulled = false
       s.add(this.weather)
     }
@@ -255,7 +306,7 @@ export class World3D {
   }
 
   /** 飛び道具と設置物の形 */
-  private make(s: Shot, skin: Skin): { o: T.Object3D; tick: (s: Shot, frame: number) => void } {
+  private make(s: Shot3, skin: Skin): { o: T.Object3D; tick: (s: Shot3, frame: number) => void } {
     const o = new T.Group()
     const add = (g: T.BufferGeometry, color: string, glow = 0.6, x = 0, y = 0, z = 0) => {
       const m = solid(g, toon(color, glow), x, y, z)
@@ -321,7 +372,15 @@ export class World3D {
         tail.position.x = -40
         o.add(tail)
         o.scale.setScalar(k)
-        return { o, tick: (s) => (o.rotation.z = -Math.atan2(s.vy, s.vx)) }
+        o.rotation.order = 'YZX'
+        return {
+          o,
+          tick: (s) => {
+            const flat = Math.hypot(s.vx, s.vz)
+            o.rotation.y = flat > 0.1 ? Math.atan2(-s.vz, s.vx) : 0
+            o.rotation.z = -Math.atan2(s.vy, flat)
+          },
+        }
       }
       case 'spear': {
         const beams = [[190, skin.main, 0.45], [125, skin.glow, 0.65], [58, '#ffffff', 1]].map(([r, c, a]) => {
@@ -347,7 +406,7 @@ export class World3D {
         big.group.rotation.z = -Math.PI / 2
         big.group.scale.setScalar(7.6)
         big.group.position.y = 590
-        const mark = new T.Mesh(new T.CircleGeometry(1, 40), glowing('#ff3b2e', 0.6))
+        const mark = new T.Mesh(new T.CircleGeometry(1, 48), glowing('#ff3b2e', 0.55))
         mark.rotation.x = -Math.PI / 2
         o.add(big.group, mark)
         return {
@@ -370,12 +429,28 @@ export class World3D {
           stones.push(m)
         }
         o.userData.floor = s.h
-        return { o, tick: (s) => o.scale.set(1, Math.max(0.01, Math.min(1, s.age / 7) * Math.min(1, (s.life - s.age) / 10)), 1) }
+        o.scale.set(1.6, 1, 1.6)
+        o.rotation.y = s.yaw - Math.PI / 2
+        return { o, tick: (s) => o.scale.set(1.6, Math.max(0.01, Math.min(1, s.age / 7) * Math.min(1, (s.life - s.age) / 10)), 1.9) }
       }
       case 'wave': {
-        for (const [x, h, z] of [[-20, 44, 0], [4, 76, 14], [4, 60, -28], [24, 36, 8]]) add(new T.ConeGeometry(17, h, 5), x > 0 ? skin.light : skin.main, 0, x, h / 2, z)
-        o.userData.floor = s.h
-        return { o, tick: (s) => (o.scale.y = 1 + Math.sin(s.age) * 0.18) }
+        // 床を伝わって広がる岩の輪
+        const rocks = Array.from({ length: 22 }, (_, i) => {
+          const m = add(new T.ConeGeometry(20, 74 + (i % 3) * 22, 5), i % 2 ? skin.light : skin.main, 0.1)
+          m.userData.a = (i / 22) * Math.PI * 2
+          return m
+        })
+        o.userData.floor = 20
+        return {
+          o,
+          tick: (s) => {
+            const fade = Math.min(1, (s.life - s.age) / 12)
+            for (const m of rocks) {
+              m.position.set(Math.sin(m.userData.a) * (s.ring ?? 0), 26 * fade, Math.cos(m.userData.a) * (s.ring ?? 0))
+              m.scale.setScalar(Math.max(0.01, fade * (0.8 + Math.sin(s.age + m.userData.a * 5) * 0.25)))
+            }
+          },
+        }
       }
       case 'fire': {
         const flames = [[-7, 34, 8], [8, 46, -6], [0, 26, 16]].map(([x, h, z]) => add(new T.ConeGeometry(10, h, 6), h > 40 ? '#ffc23d' : '#ff5a1f', 0.9, x, h / 2, z))
@@ -405,6 +480,7 @@ export class World3D {
         twin.ghost(0.55)
         o.add(twin.root)
         o.userData.floor = 45
+        o.rotation.y = s.yaw - Math.PI / 2
         return { o, tick: (_, frame) => twin.set({ time: frame }) }
       }
       case 'tessen': {
@@ -441,15 +517,13 @@ export class World3D {
         const bite = lantern()
         bite(0.35)
         o.scale.setScalar(1.2)
-        o.rotation.y = s.vx < 0 ? Math.PI : 0
-        o.position.z = 0
-        const side = (((s.x + s.y * 3 + s.age * 41) | 0) % 5) * 34 - 60
-        o.userData.z = side
-        return { o, tick: (_, frame) => (o.rotation.z = Math.sin(frame / 5 + side) * 0.25) }
+        o.scale.setScalar(1.5)
+        o.rotation.y = s.yaw - Math.PI / 2
+        return { o, tick: (_, frame) => (o.rotation.z = Math.sin(frame / 5 + s.x) * 0.25) }
       }
       case 'maw': {
         const bite = lantern()
-        o.rotation.y = -0.75
+        o.rotation.y = s.yaw + Math.PI / 2 + 0.4 // 使い手のほうへ口を向ける
         return {
           o,
           tick: (s) => {
@@ -461,7 +535,7 @@ export class World3D {
     }
   }
 
-  private dragon(i: number, f: Fighter | null, frame: number) {
+  private dragon(i: number, f: Fighter3 | null, frame: number) {
     let d = this.dragons[i]
     if (!f) {
       if (d) d.o.visible = false
@@ -514,8 +588,8 @@ export class World3D {
     const p = (f.t - m.start) / m.active
     d.o.visible = p >= 0 && p < 1.25
     if (!d.o.visible) return
-    d.o.position.set(f.x, -f.y, 0)
-    d.o.rotation.y = f.face < 0 ? Math.PI : 0
+    d.o.position.set(f.x, -f.y, f.z)
+    d.o.rotation.y = f.yaw - Math.PI / 2
     const twin = i % 2 ? -1 : 1
     const at = (u: number, v: T.Vector3) => v.set(20 + u * 1050, 190 + Math.sin(u * 8.5) * 150 * twin + u * 40, Math.cos(u * 8.5) * 170 * twin)
     const lead = p * 1.35 - (twin < 0 ? 0.08 : 0)
@@ -540,81 +614,273 @@ export class World3D {
     d.o.getObjectByName('light')!.position.copy(v)
   }
 
-  /** z = 0 の面が 2D の座標とぴったり合うカメラ。少し上から見下ろし、奥行きだけが見える */
-  private aim(cam: Camera2D, frame: number) {
-    const c = this.camera
-    c.aspect = this.w / this.h
-    c.fov = FOV
-    c.updateProjectionMatrix()
-    const tan = Math.tan((FOV * Math.PI) / 360)
-    const d = this.h / (2 * tan * cam.zoom)
-    const rise = d * 0.17
-    const side = Math.sin(frame / 260) * d * 0.045 // ゆっくり左右にゆれて、立体感を出す
-    const jolt = () => (Math.random() - 0.5) * cam.shake
-    c.position.set(cam.x + side + jolt(), -cam.y + rise + jolt(), d)
-    c.rotation.set(0, 0, 0)
-    const e = c.projectionMatrix.elements
-    e[8] = -(e[0] * side) / d
-    e[9] = -(e[5] * rise) / d
-    c.projectionMatrixInverse.copy(c.projectionMatrix).invert()
+  /** 背中越しのカメラ。注目中は、いつも相手が画面の奥に見えるように回り込む */
+  private chase(w: World3, still: boolean) {
+    const [me, foe] = w.fighters
+    if (me.state !== 'gone' && !still) {
+      const there = foe.state !== 'gone' && Math.hypot(foe.x, foe.z) < 1100
+      const d = Math.hypot(foe.x - me.x, foe.z - me.z)
+      if (this.lock && there && d > 40) {
+        const to = Math.atan2(foe.x - me.x, foe.z - me.z)
+        this.yaw += Math.atan2(Math.sin(to - this.yaw), Math.cos(to - this.yaw)) * 0.085
+        this.pitch += (0.27 - this.pitch) * 0.06
+      }
+      const back = (this.w > this.h ? 330 : 430) + Math.min(110, d * 0.12)
+      const [s, c] = [Math.sin(this.yaw), Math.cos(this.yaw)]
+      const flat = back * Math.cos(this.pitch)
+      // 少し右にずらして、自分の背中で相手が隠れないようにする
+      const x = me.x - s * flat - c * 58
+      const z = me.z - c * flat + s * 58
+      const y = Math.max(40, -me.y) * 0.85 + 74 + back * Math.sin(this.pitch)
+      this.eye.lerp(new T.Vector3(x, y, z), 0.16)
+      const share = this.lock && there ? 0.36 : 0
+      const ahead = this.lock && there ? 0 : 260
+      this.look.lerp(new T.Vector3(me.x + (foe.x - me.x) * share + s * ahead, -me.y * (1 - share) - foe.y * share + 62, me.z + (foe.z - me.z) * share + c * ahead), 0.18)
+    }
+    // 台がカメラと自分の間に入ったら、透かして見えるようにする
+    for (const top of this.tops) {
+      let hidden = false
+      for (let i = 0; i <= 6 && !hidden; i++) {
+        const k = i / 6
+        const [x, y, z] = [this.eye.x + (me.x - this.eye.x) * k, this.eye.y + (60 - me.y - this.eye.y) * k, this.eye.z + (me.z - this.eye.z) * k]
+        hidden = Math.abs(x - top.x) < top.half + 46 && Math.abs(z - top.z) < top.half + 46 && y < top.y + 70 && me.y > -top.y - 20
+      }
+      for (const m of top.m) m.opacity += ((hidden ? 0.16 : 1) - m.opacity) * 0.2
+      // 透けている間は、輪郭線も消す
+      top.o.traverse((o) => {
+        const mesh = o as T.Mesh
+        if (mesh.material instanceof T.ShaderMaterial) mesh.visible = top.m[0].opacity > 0.7
+      })
+    }
+    this.point(this.w > this.h ? FOV : 66, 0)
   }
 
-  /** 奥義と勝利のときに、キャラの前へ回り込む */
-  private orbit(x: number, y: number, angle: number, distance: number, height: number, shift: number) {
+  private point(fov: number, shift: number) {
     const c = this.camera
     c.aspect = this.w / this.h
-    c.fov = this.w > this.h ? 32 : 46
+    c.fov = fov
     c.updateProjectionMatrix()
-    const look = new T.Vector3(x, -y + 62, 0)
-    c.position.set(x + Math.sin(angle) * distance, -y + height, Math.cos(angle) * distance)
-    c.lookAt(look)
+    const jolt = () => (Math.random() - 0.5) * this.shake
+    c.position.set(this.eye.x + jolt(), this.eye.y + jolt(), this.eye.z + jolt())
+    c.lookAt(this.look)
     c.projectionMatrix.elements[8] = shift
     c.projectionMatrixInverse.copy(c.projectionMatrix).invert()
+    c.updateMatrixWorld()
   }
 
-  render(w: World, bodies: (Body | null)[], cam: Camera2D, frame: number, dark: number, scene?: { who: number; t: number; kind: 'cutin' | 'win' }) {
-    if (this.stage !== w.stage) this.build(w.stage, w.plats)
-    // コマ落ちが続いたら、解像度を1段ずつ下げて動きを優先する
+  /** 指でなぞって見回す */
+  turn(dx: number, dy: number) {
+    this.yaw -= dx * 0.0062
+    this.pitch = Math.max(-0.05, Math.min(1.15, this.pitch + dy * 0.0045))
+  }
+
+  /** 試合の始めに、自分のうしろへ付く */
+  home(w: World3) {
+    const [me, foe] = w.fighters
+    this.lock = true
+    this.yaw = Math.atan2(foe.x - me.x, foe.z - me.z)
+    this.eye.set(me.x - Math.sin(this.yaw) * 700, 420, me.z - Math.cos(this.yaw) * 700)
+    this.look.set(0, 60, 0)
+    this.fx.clear()
+  }
+
+  /** 舞台の位置を、画面の位置に直す */
+  spot(x: number, y: number, z: number): Spot {
+    const v = new T.Vector3(x, -y, z)
+    const far = v.distanceTo(this.camera.position)
+    v.project(this.camera)
+    return { x: ((v.x + 1) / 2) * this.w, y: ((1 - v.y) / 2) * this.h, front: v.z < 1, scale: 420 / Math.max(120, far) }
+  }
+
+  /** ルール側で起きたことを、立体の光にする */
+  react(events: GameEvent[], w: World3) {
+    const kinds = w.fighters.map((f) => f.kind) as [KindName, KindName]
+    const { fx } = this
+    for (const e of events) {
+      if (!('x' in e)) {
+        if (e.type === 'ult') this.shake = 40
+        continue
+      }
+      const [x, y, z] = [e.x, -e.y, e.z ?? 0]
+      const by = skinOf(kinds, 'who' in e ? 1 - e.who : 0)
+      const own = skinOf(kinds, 'who' in e ? e.who : 0)
+      const colors = [by.glow, by.light, by.main, by.glow, '#ffffff']
+      if (e.type === 'hit') {
+        const k = Math.min(1, e.speed / 26)
+        fx.burst(x, y, z, 22 + Math.round(k * 60), 8 + k * 22, colors, 6 + k * 9)
+        fx.ring(x, y, z, 90 + k * 240, by.glow, 20, false, this.camera)
+        if (k > 0.35) {
+          fx.ring(x, 4, z, 240 + k * 360, by.light, 28)
+          fx.pillar(x, 0, z, 26 + k * 70, by.glow, 22)
+          fx.geyser(x, 0, z, 26, 120, 16, colors)
+        }
+        fx.flash(x, y + 60, z, by.glow, 5 + k * 9)
+        this.shake = Math.max(this.shake, 6 + k * 30)
+      } else if (e.type === 'finish') {
+        for (const [r, c] of [[420, '#ffffff'], [760, by.glow], [1150, by.light]] as const) fx.ring(x, 6, z, r, c, 44)
+        for (let i = 0; i < 9; i++) {
+          const a = (i / 9) * Math.PI * 2
+          fx.pillar(x + Math.sin(a) * 230, 0, z + Math.cos(a) * 230, 60, i % 2 ? by.glow : '#ffffff', 38 + i * 2)
+        }
+        fx.pillar(x, 0, z, 190, by.glow, 54)
+        fx.burst(x, y, z, 170, 40, colors, 17)
+        fx.geyser(x, 0, z, 150, 480, 34, colors, 15)
+        fx.flash(x, 160, z, by.glow, 22)
+        this.shake = 74
+      } else if (e.type === 'ko') {
+        const s = Math.max(1, Math.hypot(x, z) / 900)
+        const [bx, bz] = [x / s, z / s]
+        for (const [r, c] of [[500, '#ffffff'], [900, own.glow], [1400, own.main]] as const) fx.ring(bx, Math.max(-200, y), bz, r, c, 52, false, this.camera)
+        for (let i = 0; i < 5; i++) fx.pillar(bx + (i - 2) * 90, -900, bz, 110, i % 2 ? '#ffffff' : own.glow, 60)
+        fx.burst(bx, Math.max(0, y), bz, 200, 52, [own.glow, '#ffffff', own.light], 22, 0.1)
+        fx.flash(bx, 200, bz, own.glow, 26)
+        this.shake = 60
+      } else if (e.type === 'slam') {
+        for (const r of [280, 560]) fx.ring(x, 5, z, r, '#ffd23f', 32)
+        fx.geyser(x, 0, z, 90, 260, 26, ['#c9b8a6', '#ffd23f', '#8d93a8'], 14)
+        this.shake = 46
+      } else if (e.type === 'counter') {
+        fx.ring(x, y, z, 260, '#ffffff', 22, false, this.camera)
+        fx.burst(x, y, z, 50, 20, ['#ffb52e', '#ffffff'], 9)
+      } else if (e.type === 'break') fx.burst(x, y, z, 70, 20, ['#bfeaff', '#ffffff'], 11)
+      else if (e.type === 'block' || e.type === 'armor') fx.burst(x, y, z, 16, 10, ['#bfeaff', '#ffffff'], 6)
+      else if (e.type === 'grab') fx.ring(x, y, z, 130, '#ffd23f', 16, false, this.camera)
+      else if (e.type === 'land' || e.type === 'jump') fx.ring(x, y + 3, z, 58, '#ffffff', 14)
+      else if (e.type === 'dodge') {
+        fx.ring(x, y + 40, z, 90, own.glow, 16, false, this.camera)
+        fx.burst(x, y + 45, z, 16, 8, [own.glow, '#ffffff'], 5, 0)
+      } else if (e.type === 'spawn' && (e.kind === 'arrow' || e.kind === 'tessen' || e.kind === 'wisp')) fx.burst(x, y, z, 12, 9, [own.glow, '#ffffff'], 5, 0.05)
+    }
+  }
+
+  /** 技を振った瞬間の光。キャラごとに、形も色もまったく変える */
+  private strike(f: Fighter3, i: number, skin: Skin, frame: number) {
+    const m = move(f.kind, f.move)
+    const { fx } = this
+    if (f.state === 'charge' && f.t % 3 === 0) {
+      const a = Math.random() * Math.PI * 2
+      fx.spark(f.x + Math.sin(a) * 110, -f.y + 20 + Math.random() * 90, f.z + Math.cos(a) * 110, -Math.sin(a) * 7, 0, -Math.cos(a) * 7, 6 + f.t / 9, 15, skin.glow, 0)
+      if (f.t % 15 === 0) fx.ring(f.x, 4 - f.y, f.z, 80 + f.t * 2, skin.glow, 18)
+    }
+    if (f.blaze > 0 && frame % 2 === 0) fx.spark(f.x + (Math.random() - 0.5) * 60, -f.y + Math.random() * 80, f.z + (Math.random() - 0.5) * 60, 0, 5, 0, 11, 22, frame % 4 ? '#ff5a1f' : '#ffc23d', -0.05)
+    if (f.gauge >= 100 && frame % 4 === 0) fx.spark(f.x + (Math.random() - 0.5) * 80, -f.y, f.z + (Math.random() - 0.5) * 80, 0, 6, 0, 7, 24, skin.glow, 0)
+    if (f.state !== 'attack') {
+      this.seen[i] = ''
+      return
+    }
+    const turn = f.yaw - Math.PI / 2
+    const y = -f.y + 54
+    const [sx, sz] = [Math.sin(f.yaw), Math.cos(f.yaw)]
+    const live = f.t >= m.start && f.t < m.start + m.active
+    const beat = m.multi ? Math.floor((f.t - m.start) / m.multi) : 0
+    const key = `${f.move}${beat}`
+    const first = live && this.seen[i] !== key
+    if (first) this.seen[i] = key
+    const tilt = f.move === 'up' || f.move === 'airUp' || f.move === 'rise' ? Math.PI / 2 : f.move === 'down' || f.move === 'burst' ? 0 : f.move === 'airDown' ? -1.2 : beat % 2 ? 0.6 : -0.55
+    const reach = Math.max(110, (m.box[0] + m.box[2]) * (f.move === 'ult' ? 0.4 : 1.25)) * (1 + (f.power - 1) * 0.9)
+
+    if (f.kind === 'guren') {
+      // 炎：太い三日月を何枚も重ね、火の粉を残す
+      if (first && f.move !== 'steam') {
+        fx.slash(f.x, y, f.z, turn, tilt, reach * 1.2, '#ff3d12', 17)
+        fx.slash(f.x, y, f.z, turn, tilt + 0.16, reach * 1.02, '#ffb52e', 14)
+        fx.slash(f.x, y, f.z, turn, tilt, reach * 0.82, '#fff3c8', 10)
+        fx.geyser(f.x + sx * reach * 0.6, -f.y, f.z + sz * reach * 0.6, 26, 70, 15, ['#ff5a1f', '#ffc23d'], 11)
+      }
+      if (f.move === 'steam' && live && f.t % 7 === 0) fx.ring(f.x, y, f.z, 110, '#ffb52e', 16, false, this.camera)
+      if (first && f.move === 'burst') {
+        fx.pillar(f.x, 0, f.z, 95, '#ff5a1f', 46)
+        fx.ring(f.x, 5, f.z, 420, '#ffc23d', 34)
+        fx.geyser(f.x, 0, f.z, 110, 110, 30, ['#ff5a1f', '#ffc23d', '#fff'], 15)
+      }
+    } else if (f.kind === 'gougan') {
+      // 岩：床が割れて、石と衝撃波が飛ぶ
+      if (first && f.move !== 'steam') {
+        const [px, pz] = [f.x + sx * reach * 0.7, f.z + sz * reach * 0.7]
+        fx.slash(f.x, y, f.z, turn, tilt, reach * 1.15, '#ffd23f', 13)
+        fx.ring(px, 5, pz, reach * 1.6, '#ffd23f', 24)
+        fx.ring(px, 5, pz, reach, '#ffffff', 18)
+        fx.geyser(px, 0, pz, 40, 90, 20, ['#8d93a8', '#c9b8a6', '#ffd23f'], 15)
+        this.shake = Math.max(this.shake, 14)
+      }
+    } else if (f.kind === 'shigure') {
+      // 水：矢を放つ輪と、しぶき
+      if (first) {
+        for (let k = 0; k < 3; k++) fx.ring(f.x + sx * (50 + k * 46), y, f.z + sz * (50 + k * 46), 70 - k * 16, k % 2 ? '#ffffff' : skin.glow, 16 + k * 3, false, this.camera)
+        fx.burst(f.x + sx * 50, y, f.z + sz * 50, 26, 13, ['#5fe0ff', '#ffffff', '#8f7df2'], 6, 0.35)
+        if (f.move === 'down') fx.slash(f.x, -f.y + 16, f.z, turn, 0, reach * 1.2, '#5fe0ff', 15, 0.3)
+      }
+    } else if (f.kind === 'hayate') {
+      // 風：前へ飛んでいく、いくつもの細い輪
+      if (first) {
+        for (let k = 0; k < 4; k++) fx.slash(f.x + sx * k * 26, y + (k - 1.5) * 15, f.z + sz * k * 26, turn, tilt + (k - 1.5) * 0.28, reach * (0.7 + k * 0.16), k % 2 ? '#ffffff' : skin.glow, 12 + k * 2, 0.34)
+        for (let k = 0; k < 24; k++) fx.spark(f.x, y + (Math.random() - 0.5) * 70, f.z, sx * 22 + (Math.random() - 0.5) * 9, (Math.random() - 0.5) * 6, sz * 22 + (Math.random() - 0.5) * 9, 5, 20, k % 2 ? skin.glow : '#ffffff', 0)
+      }
+    } else if (first || (live && f.move === 'rise' && f.t % 3 === 0)) {
+      // 妖火：鎖の先まで、緑の火が点々とともる
+      const far = m.box[0] + m.box[2]
+      for (let k = 1; k <= 6; k++) {
+        const d = (far * k) / 6
+        const [px, pz] = f.move === 'up' || f.move === 'airUp' ? [f.x, f.z] : [f.x + sx * d, f.z + sz * d]
+        const py = f.move === 'up' || f.move === 'airUp' ? y + d : y
+        fx.burst(px, py, pz, 6, 5, ['#b8ff5e', '#a78bd0'], 8, -0.12)
+      }
+      if (f.move !== 'rise') fx.ring(f.x + sx * far, y, f.z + sz * far, 90, '#b8ff5e', 20, false, this.camera)
+      if (f.move === 'down' || f.move === 'burst') {
+        fx.ring(f.x, 5, f.z, far * 1.5, '#b8ff5e', 28)
+        fx.ring(f.x, 5, f.z, far, '#a78bd0', 34)
+      }
+    }
+    if (f.move === 'ult' && live && f.t % 3 === 0) fx.geyser(f.x, -f.y, f.z, 7, 60, 20, [skin.glow, '#ffffff'], 9)
+  }
+
+  /** title なら、舞台のまわりをゆっくり回る */
+  render(w: World3, bodies: (Body | null)[], frame: number, dark: number, still: boolean, scene?: { who: number; t: number; kind: 'cutin' | 'win' | 'title' }) {
+    if (this.stage !== w.stage) this.build(w.stage, w)
     const now = performance.now()
     const gap = now - this.last
     this.last = now
     if (gap < 400) this.slow = Math.max(0, this.slow + (gap > 22 ? 1 : -2))
     if (this.slow > 50 && this.sharp > 0.8) {
+      // コマ落ちが続いたら、解像度を1段ずつ下げて動きを優先する
       this.sharp = Math.max(0.8, this.sharp - 0.3)
       this.slow = 0
       this.resize()
     }
+    const close = scene && scene.kind !== 'title' ? scene : undefined
     const kinds = w.fighters.map((f) => f.kind) as [KindName, KindName]
-    this.dark += (Math.max(dark, scene?.kind === 'cutin' ? 1 : 0) - this.dark) * 0.2
-    this.sun.intensity = 2.6 - this.dark * 1.3
-    this.fill.intensity = 1.5 - this.dark * 0.8
-    this.scene.backgroundIntensity = 1 - this.dark * 0.82
+    this.dark += (Math.max(dark, close?.kind === 'cutin' ? 1 : 0) - this.dark) * 0.2
+    this.sun.intensity = 2.6 - this.dark * 1.5
+    this.fill.intensity = 1.5 - this.dark * 0.9
+    const sky = this.set.getObjectByName('sky') as T.Mesh<T.BufferGeometry, T.MeshBasicMaterial> | undefined
+    sky?.material.color.setScalar(1 - this.dark * 0.8)
 
     w.fighters.forEach((f, i) => {
       const skin = skinOf(kinds, i)
       const p = this.person(i, f.kind, skin)
       const body = bodies[i]
-      const alone = scene && scene.who !== i
-      p.root.visible = !!body && !body.hide && !alone
+      p.root.visible = !!body && !body.hide && (!close || close.who === i)
       const shade = this.shadows[i]
       shade.root.visible = false
       if (!body) return
-      p.root.position.set(f.x, -f.y, 0)
-      // 進む向きへ体を向け、顔が見えるように少し手前へひねる
-      p.root.rotation.y = f.face > 0 ? -0.42 : Math.PI + 0.42
+      const size = KINDS[f.kind].body.height / 88
+      p.root.position.set(f.x, -f.y, f.z)
+      p.root.scale.setScalar(size)
+      p.root.rotation.y = f.yaw - Math.PI / 2 + (close ? 0 : -0.12)
       p.set(body.pose)
       p.shine(body.flash)
+      if (close || still) return
+      this.strike(f, i, skin, frame)
       const m = move(f.kind, f.move)
-      const fast = f.state === 'dodge' || (f.state === 'attack' && (f.move === 'rush' || f.move === 'riposte') && f.t >= m.start && f.t < m.start + m.active)
-      if (fast && !scene) {
+      if (f.state === 'dodge' || (f.state === 'attack' && ['rush', 'riposte'].includes(f.move) && f.t >= m.start && f.t < m.start + m.active)) {
         shade.root.visible = true
-        shade.root.position.set(f.x - f.vx * 5, -f.y + (f.ground ? 0 : f.vy * 5), -12)
+        shade.root.scale.setScalar(size)
+        shade.root.position.set(f.x - f.vx * 5, -f.y + (f.ground ? 0 : f.vy * 5), f.z - f.vz * 5)
         shade.root.rotation.copy(p.root.rotation)
         shade.set(body.pose)
       }
     })
 
-    w.plats.slice(1).forEach((p, i) => this.boards[i]?.position.set(p.x, -p.y, 0))
     for (const [s, v] of this.shots)
       if (!w.shots.includes(s)) {
         this.drop(v.o)
@@ -623,17 +889,21 @@ export class World3D {
     for (const s of w.shots) {
       if (s.age < 0) continue
       let v = this.shots.get(s)
+      const skin = skinOf(kinds, s.owner)
       if (!v) {
-        v = this.make(s, skinOf(kinds, s.owner))
+        v = this.make(s, skin)
         this.shots.set(s, v)
         this.scene.add(v.o)
       }
-      v.o.visible = !scene
-      v.o.position.set(s.x, -s.y - (v.o.userData.floor ?? 0), v.o.userData.z ?? 0)
+      v.o.visible = !close
+      v.o.position.set(s.x, -s.y - (v.o.userData.floor ?? 0), s.z)
       v.tick(s, frame)
+      if (still || close || frame % 2) continue
+      const wild = s.kind === 'spear' || s.kind === 'gale' || s.kind === 'maw' ? 6 : s.kind === 'hammer' || s.kind === 'wall' || s.kind === 'clone' ? 0 : 1
+      for (let k = 0; k < wild; k++) this.fx.spark(s.x + (Math.random() - 0.5) * s.w * 1.6, Math.max(2, -s.y + (Math.random() - 0.5) * s.h), s.z + (Math.random() - 0.5) * s.w * 1.6, (Math.random() - 0.5) * 5, 3 + Math.random() * 5 * wild, (Math.random() - 0.5) * 5, 5 + wild * 1.6, 24, s.kind === 'fire' ? (k % 2 ? '#ffc23d' : '#ff5a1f') : k % 2 ? '#ffffff' : skin.glow, 0.1)
     }
     w.fighters.forEach((f, i) => {
-      const on = f.kind === 'guren' && f.state === 'attack' && f.move === 'ult' && !w.cutin && !scene ? f : null
+      const on = f.kind === 'guren' && f.state === 'attack' && f.move === 'ult' && !w.cutin && !close ? f : null
       this.dragon(i * 2, on, frame)
       this.dragon(i * 2 + 1, on, frame)
     })
@@ -642,24 +912,34 @@ export class World3D {
       for (let i = 0; i < p.count; i++) {
         if (w.stage === 'snow') {
           p.setY(i, p.getY(i) - 1.6 - (i % 4) * 0.5)
-          p.setX(i, p.getX(i) - 0.7 + Math.sin(frame / 40 + i) * 0.4)
-          if (p.getY(i) < -440) p.setY(i, 1080)
-          if (p.getX(i) < -1300) p.setX(i, 1300)
+          if (p.getY(i) < -200) p.setY(i, 1000)
         } else p.setY(i, p.getY(i) + Math.sin(frame / 50 + i) * 0.5)
       }
       p.needsUpdate = true
     }
+    if (!still) this.fx.tick()
+    this.fx.root.visible = !close
+    this.shake = this.shake < 0.5 ? 0 : this.shake * (this.calm.matches ? 0.3 : 0.88)
 
-    if (scene) {
-      const f = w.fighters[scene.who]
-      const wide = this.w > this.h
-      if (scene.kind === 'cutin') this.orbit(f.x, f.y, (0.95 - scene.t * 0.006) * f.face, 270 - scene.t * 0.35, 46, wide ? 0.42 : 0)
-      else this.orbit(f.x, f.y, (1.5 - Math.min(1.12, scene.t * 0.018)) * f.face + Math.sin(scene.t / 90) * 0.16, Math.max(250, 430 - scene.t * 4), 88 + Math.max(0, 60 - scene.t), wide ? 0.42 : 0)
-    } else this.aim(cam, frame)
+    if (scene?.kind === 'title') {
+      const a = frame / 420
+      this.eye.set(Math.sin(a) * 900, 420, Math.cos(a) * 900)
+      this.look.set(0, 60, 0)
+      this.point(this.w > this.h ? 46 : 66, this.w > this.h ? 0.35 : 0)
+    } else if (close) {
+      const f = w.fighters[close.who]
+      const upright = this.w > this.h
+      const size = KINDS[f.kind].body.height / 88
+      const [angle, far, high] = close.kind === 'cutin' ? [0.62 - close.t * 0.006, 255 - close.t * 0.35, 40] : [1.9 - Math.min(1.45, close.t * 0.02) + Math.sin(close.t / 90) * 0.16, Math.max(250, 460 - close.t * 4), 84 + Math.max(0, 60 - close.t)]
+      const keep = [this.eye.clone(), this.look.clone()]
+      this.eye.set(f.x + Math.sin(f.yaw + angle) * far * size, -f.y + high * size, f.z + Math.cos(f.yaw + angle) * far * size)
+      this.look.set(f.x, -f.y + 60 * size, f.z)
+      this.point(upright ? 34 : 48, upright ? 0.42 : 0)
+      this.eye.copy(keep[0])
+      this.look.copy(keep[1])
+    } else this.chase(w, still)
     this.gl.render(this.scene, this.camera)
   }
 
-  dispose() {
-    this.gl.dispose()
-  }
+  private calm = matchMedia('(prefers-reduced-motion: reduce)')
 }

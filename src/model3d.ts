@@ -98,6 +98,9 @@ class Limb {
     this.knee = solid(joint, upper)
     root.add(this.a, this.b, this.knee)
   }
+  show(on: boolean) {
+    this.a.visible = this.b.visible = this.knee.visible = on
+  }
   set(from: T.Vector3, to: T.Vector3, bend: number) {
     this.mid.addVectors(from, to).multiplyScalar(0.5)
     this.mid.x += bend
@@ -328,6 +331,7 @@ export class Warrior3D {
   private second?: ReturnType<typeof weapon3d>
   private ribbons: Ribbon[] = []
   private skirt = new T.Group()
+  private robe?: T.Mesh
   private lit: { m: T.MeshToonMaterial; color: T.Color; glow: number }[] = []
   private shining = false
 
@@ -372,6 +376,30 @@ export class Warrior3D {
     }
     inner.add(this.torso, this.skirt, this.head)
 
+    if (kind === 'yugen' || kind === 'shigure') {
+      // 幽玄は足のない煙の裾、時雨は長い袴
+      const points = kind === 'yugen' ? [[15, 40], [17, 26], [14, 12], [7, 2], [1, -6]] : [[13, 44], [19, 28], [26, 12], [31, 1]]
+      this.robe = solid(new T.LatheGeometry(points.map(([x, y]) => new T.Vector2(x, y)), 14), kind === 'yugen' ? dark : main)
+      inner.add(this.robe)
+    }
+    if (kind === 'gougan') {
+      // 背中に負った大岩
+      const rock = solid(new T.DodecahedronGeometry(27), dark, -32, 24)
+      rock.scale.set(0.8, 1.1, 1.35)
+      this.torso.add(rock)
+      for (const z of [-20, 4, 22]) {
+        const spike = solid(new T.ConeGeometry(9, 34, 5), light, -42, 44, z)
+        spike.rotation.z = 0.6
+        this.torso.add(spike)
+      }
+    }
+    if (kind === 'hayate')
+      for (const z of [-1, 1]) {
+        // 背中の羽根のような布
+        const wing = solid(fanShape(52, 2.3, 3.5, 2), toon(s.light, 0.25), -10, 22, z * 9)
+        wing.rotation.y = z * 0.55
+        this.torso.add(wing)
+      }
     this.legs = [new Limb(inner, cloth, main, b.limb * 0.68), new Limb(inner, dark, main, b.limb * 0.68)]
     this.feet = [solid(block(21, 9, 13), dark), solid(block(21, 9, 13), dark)]
     this.arms = [new Limb(inner, main, dark, b.limb * 0.56), new Limb(inner, dark, dark, b.limb * 0.56)]
@@ -430,6 +458,10 @@ export class Warrior3D {
     this.head.rotation.y = -0.45 // 顔を少し手前へ向ける
     this.eyes.visible = !hurt || Math.floor(time / 3) % 2 === 0
 
+    if (this.robe) {
+      this.robe.rotation.z = run ? 0.22 : Math.sin(time / 14) * 0.05
+      this.robe.position.x = run ? -4 : 0
+    }
     const z = b.waist * 0.75
     ;[1, -1].forEach((side, i) => {
       let x = side * (13 + b.waist * 0.2 + crouch * 0.6)
@@ -443,6 +475,8 @@ export class Warrior3D {
       }
       this.legs[i].set(A.set(side * b.waist * 0.3, hip, side * z), B.set(x, y + 5, side * (z + 2)), 7)
       this.feet[i].position.set(x + 3, y, side * (z + 2))
+      this.legs[i].show(!this.robe)
+      this.feet[i].visible = !this.robe || this.kind === 'shigure'
     })
 
     const hx = 17 + lean + (pose.reach ?? 0)

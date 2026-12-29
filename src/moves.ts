@@ -16,6 +16,10 @@ export interface Move {
   counter?: boolean // 受け止めて反撃する構え
   grab?: boolean // つかみ。ガードできない
   dive?: number // 上がったあと、この速さで真下へ落ちる
+  buff?: number // この長さの間、自分を強くする
+  behind?: boolean // 相手のうしろへ瞬時に回る
+  vanish?: boolean // 姿を消す（その間は当たらない）
+  drift?: boolean // 上がったあとも、自由に動ける
   free?: boolean // 奥義の一部。ゲージがたまらない
   dash?: number // 前へ進む速さ（マイナスは後ろ）
   lift?: number // 上がる速さ

@@ -482,10 +482,10 @@ const HEADS: Record<KindName, (c: Ctx, s: Skin, hurt: boolean, time: number) => 
 
 export const BUILD: Record<KindName, { shoulder: number; waist: number; limb: number; height: number }> = {
   guren: { shoulder: 19, waist: 12, limb: 9, height: 0 },
-  gougan: { shoulder: 27, waist: 20, limb: 14, height: -4 },
-  shigure: { shoulder: 14, waist: 9, limb: 7, height: 3 },
-  hayate: { shoulder: 15, waist: 9, limb: 7, height: 4 },
-  yugen: { shoulder: 17, waist: 12, limb: 7, height: 2 },
+  gougan: { shoulder: 34, waist: 23, limb: 17, height: -6 },
+  shigure: { shoulder: 13, waist: 10, limb: 6, height: 8 },
+  hayate: { shoulder: 13, waist: 7, limb: 6, height: 7 },
+  yugen: { shoulder: 18, waist: 11, limb: 6, height: 6 },
 }
 
 /** 武者を描く。足もとが原点、右向き */
@@ -505,6 +505,32 @@ export function drawWarrior(c: Ctx, kind: KindName, s: Skin, pose: Pose = {}) {
   }
 
   const leg = (side: 1 | -1) => {
+    if (kind === 'yugen' || kind === 'shigure') {
+      if (side < 0) return
+      // 幽玄は足がなく、裾が煙になって浮く。時雨は長い袴で足を隠す
+      const ghostly = kind === 'yugen'
+      const sway = Math.sin(time / 8) * 5 - (run ? 12 : 0)
+      const wide = ghostly ? 13 : 25
+      shape(c, ghostly ? s.dark : s.main, () => {
+        c.moveTo(-b.waist - 3, hip - 2)
+        c.lineTo(b.waist + 3, hip - 2)
+        c.quadraticCurveTo(wide + 2, hip * 0.45, wide + sway, ghostly ? -10 : -1)
+        if (ghostly) for (const [x, y] of [[8, -20], [2, -2], [-5, -18], [-14, 3], [-17, -16]]) c.lineTo(x + sway * 1.4, y)
+        else c.quadraticCurveTo(sway, -8, -wide + sway, -1)
+        c.quadraticCurveTo(-wide - 2, hip * 0.45, -b.waist - 3, hip - 2)
+      })
+      if (!ghostly) {
+        c.lineWidth = 3
+        c.strokeStyle = s.light
+        for (const x of [-9, 1, 11]) {
+          c.beginPath()
+          c.moveTo(x * 0.5, hip + 6)
+          c.lineTo(x * 1.5 + sway, -7)
+          c.stroke()
+        }
+      }
+      return
+    }
     let x = side * (13 + b.waist * 0.2 + crouch * 0.6)
     let y = -4
     if (air) {

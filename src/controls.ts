@@ -2,14 +2,18 @@ import type { EasyButtons } from './assist'
 import type { Input } from './sim'
 
 export type Mode = 'stick' | 'easy'
-type Button = 'attack' | 'special' | 'jump' | 'shield' | 'dodge' | 'ult'
-const KEYS: Record<string, Button> = { Space: 'jump', KeyJ: 'attack', KeyK: 'special', KeyL: 'shield', KeyO: 'dodge', KeyI: 'ult' }
+type Button = 'attack' | 'special' | 'jump' | 'shield' | 'dodge' | 'ult' | 'lock'
+const KEYS: Record<string, Button> = { Space: 'jump', KeyJ: 'attack', KeyK: 'special', KeyL: 'shield', KeyO: 'dodge', KeyI: 'ult', KeyU: 'lock' }
 const REACH = 54 // スティックを倒しきる長さ
 
 /** 画面のボタンとキーボードから、今の入力を作る */
 export class Controls {
   mode: Mode = 'stick'
-  private touches = new Map<number, Button | 'move'>()
+  /** 3D では、かんたん操作でもスティックで歩く */
+  free = false
+  /** 右側をなぞった量（カメラを回す） */
+  private drag = { x: 0, y: 0, from: { x: 0, y: 0 } }
+  private touches = new Map<number, Button | 'move' | 'look'>()
   private keys = new Set<string>()
   private origin = { x: 0, y: 0 }
   private dir = { x: 0, y: 0 }
@@ -23,7 +27,13 @@ export class Controls {
     this.knob = root.querySelector('#knob')!
     root.addEventListener('pointerdown', (e) => this.down(e))
     root.addEventListener('pointermove', (e) => {
-      if (this.touches.get(e.pointerId) === 'move') this.steer(e)
+      const what = this.touches.get(e.pointerId)
+      if (what === 'move') this.steer(e)
+      else if (what === 'look') {
+        this.drag.x += e.clientX - this.drag.from.x
+        this.drag.y += e.clientY - this.drag.from.y
+        this.drag.from = { x: e.clientX, y: e.clientY }
+      }
     })
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const)
       root.addEventListener(type, (e) => this.up(e))
@@ -81,7 +91,7 @@ export class Controls {
       this.tapped.add(button)
     } else if (e.clientX < innerWidth * 0.5 && ![...this.touches.values()].includes('move')) {
       this.touches.set(e.pointerId, 'move')
-      if (this.mode === 'stick') {
+      if (this.mode === 'stick' || this.free) {
         // 触った場所をスティックの中心にする
         this.stick.style.transform = ''
         const r = this.stick.getBoundingClientRect()
@@ -94,12 +104,25 @@ export class Controls {
         this.stick.classList.add('on')
       }
       this.steer(e)
+    } else if (this.free) {
+      this.touches.set(e.pointerId, 'look')
+      this.drag.from = { x: e.clientX, y: e.clientY }
     }
     this.paint()
   }
 
+  /** 前に聞かれてから、なぞった量 */
+  takeDrag() {
+    const { x, y } = this.drag
+    this.drag.x = this.drag.y = 0
+    return { x, y }
+  }
+  takeLock() {
+    return this.tapped.delete('lock')
+  }
+
   private steer(e: PointerEvent) {
-    if (this.mode === 'easy') {
+    if (this.mode === 'easy' && !this.free) {
       const r = this.root.querySelector('#arrows')!.getBoundingClientRect()
       this.dir = { x: e.clientX < r.x + r.width / 2 ? -1 : 1, y: 0 }
       this.paint()

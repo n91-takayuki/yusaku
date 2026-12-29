@@ -1,21 +1,38 @@
 import type { Fighter, GameEvent, Platform, Shot, World } from './sim'
 import { BLAST, CUTIN } from './sim'
-import { drawWarrior, INK, skinOf, swing, WEAPONS, type Pose } from './warriors'
+import { drawWarrior, INK, skinOf, WEAPONS, type Pose } from './warriors'
 import { KINDS, move, type KindName } from './kinds'
 import { SCENERY } from './scenery'
 import type { StageName } from './stages'
+import { poseOf } from './poses'
+import type { World3 } from './sim3'
 import type { Body, World3D } from './world3d'
 
 const TAU = Math.PI * 2
+/** 威力を100倍して見せる。3桁ごとに区切る */
+export const bigNumber = (damage: number) => Math.round(damage * 100).toLocaleString('ja-JP')
 const MARKS: Record<KindName, string> = { guren: '焦', gougan: '砕', shigure: '閃', hayate: '嵐', yugen: '幻' }
 const i2 = (n: number) => n % 2 === 0
 const TAGS = ['きみ', 'CPU']
 const MINCHO = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", serif'
 type Ctx = CanvasRenderingContext2D
 
+/** とび出すダメージの数字 */
+interface Pop {
+  x: number
+  y: number
+  z: number
+  dx: number
+  text: string
+  size: number
+  life: number
+  color: string
+}
+
 interface Call {
   x: number
   y: number
+  z?: number
   text: string
   color: string
   life: number
@@ -53,6 +70,7 @@ export class View {
   private cam = { x: 0, y: -150, zoom: 0.8 }
   private puffs: Puff[] = []
   private calls: Call[] = []
+  private pops: Pop[] = []
   private shake = 0
   private white = 0 // 画面全体の光
   private calm = matchMedia('(prefers-reduced-motion: reduce)') // 強い光とゆれを弱める設定
@@ -62,7 +80,7 @@ export class View {
   private frame = 0
   private stage: StageName = 'dusk'
   private invert = 0 // 奥義のとどめで、色を反転させる
-  private burstOut = { t: 0, x: 0, y: 0, dx: 0, dy: 0, color: '#fff' } // 撃破の演出
+  private burstOut = { t: 0, x: 0, y: 0, z: 0, dx: 0, dy: 0, color: '#fff' } // 撃破の演出
   /** 入れると、キャラと舞台は 3D 側が描き、ここは演出だけを上に重ねる */
   solid: World3D | null = null
   private bodies: (Body | null)[] = [null, null]
@@ -88,6 +106,7 @@ export class View {
   reset() {
     this.puffs = []
     this.calls = []
+    this.pops = []
     this.shake = this.white = this.dark = this.mark.life = 0
     this.invert = this.burstOut.t = 0
     this.winner = null
@@ -106,7 +125,7 @@ export class View {
   react(events: GameEvent[], w: World) {
     for (const e of events) {
       if (e.type === 'counter') {
-        this.calls.push({ x: e.x, y: e.y - 110, text: '返し斬り', color: '#ffb52e', life: 50 })
+        this.calls.push({ x: e.x, y: e.y - 110, z: e.z ?? 0, text: '返し斬り', color: '#ffb52e', life: 50 })
         this.puffs.push({ x: e.x, y: e.y, vx: 0, vy: 0, r: 130, life: 16, max: 16, color: '#fff', kind: 'ring' })
         this.white = 0.35
       } else if (e.type === 'armor') this.burst(e.x, e.y, 5, 6, '#ffd23f', 'spark', 6)
@@ -142,7 +161,7 @@ export class View {
         const f = w.fighters[e.who]
         const { glow } = skinOf(this.kinds, e.who)
         this.calls = this.calls.filter((c) => c.life < 30)
-        this.calls.push({ x: f.x, y: f.y - 160, text: KINDS[f.kind].specials[e.move as 'rush'], color: glow, life: 46 })
+        this.calls.push({ x: f.x, y: f.y - 160, z: 'z' in f ? (f.z as number) : 0, text: KINDS[f.kind].specials[e.move as 'rush'], color: glow, life: 46 })
         this.puffs.push({ x: f.x, y: f.y - 48, vx: 0, vy: 0, r: 78, life: 14, max: 14, color: glow, kind: 'ring' })
         for (let i = 0; i < 9; i++) {
           const a = (i / 9) * TAU
@@ -151,9 +170,19 @@ export class View {
       }
       if (e.type === 'dodge') this.burst(e.x, e.y - 20, 6, 3, '#e6f4ff', 'puff', 8)
       if (e.type === 'hit') {
+        const { glow } = skinOf(this.kinds, 1 - e.who)
+        this.pops.push({ x: e.x, y: e.y - 40, z: e.z ?? 0, dx: (Math.random() - 0.5) * 3, text: bigNumber(e.damage), size: 30 + Math.min(70, e.damage * 1.7), life: 52, color: e.damage > 18 ? '#ffe14a' : glow })
+        const strong = Math.min(1, e.speed / 24)
+        // 強く当たるほど、光の筋と輪が増える
+        this.burst(e.x, e.y, 10 + Math.round(strong * 30), 9 + strong * 16, glow, 'spark', 9 + strong * 8)
+        for (let i = 0; i < 1 + Math.round(strong * 2); i++) this.puffs.push({ x: e.x, y: e.y, vx: 0, vy: 0, r: 90 + i * 80 + strong * 120, life: 18 + i * 5, max: 18 + i * 5, color: i % 2 ? '#fff' : glow, kind: 'ring' })
+        if (strong > 0.45) {
+          this.white = Math.max(this.white, 0.22)
+          for (let i = 0; i < 14; i++) this.puffs.push({ x: e.x + (Math.random() - 0.5) * 150, y: 0, vx: (Math.random() - 0.5) * 5, vy: -9 - Math.random() * 16, r: 12, life: 30, max: 30, color: i % 2 ? '#fff' : glow, kind: this.kinds[1 - e.who] === 'guren' ? 'flame' : 'spark' })
+        }
         this.burst(e.x, e.y, 6 + Math.round(e.speed / 2), 5 + e.speed * 0.4, '#ffe27a', 'spark', 7)
         this.puffs.push({ x: e.x, y: e.y, vx: 0, vy: 0, r: 26 + e.speed * 2.2, life: 11, max: 11, color: '#fff7e0', kind: 'star' })
-        this.shake = Math.min(16, e.speed * 0.7)
+        this.shake = Math.min(30, e.speed * 1.1)
         this.flash[e.who] = 6
       } else if (e.type === 'block') this.burst(e.x, e.y, 6, 5, '#bfeaff', 'spark', 6)
       else if (e.type === 'break') this.burst(e.x, e.y, 18, 10, '#bfeaff', 'spark', 10)
@@ -169,11 +198,149 @@ export class View {
         for (const r of [160, 300, 480]) this.puffs.push({ x, y, vx: 0, vy: 0, r, life: 34, max: 34, color: '#fff', kind: 'ring' })
         this.burst(x, y, 50, 30, '#fff7e0', 'spark', 20)
         this.burst(x, y, 34, 20, lost.glow, 'star', 16)
-        this.burstOut = { t: 62, x, y, dx, dy, color: skinOf(this.kinds, 1 - e.who).glow }
+        this.burstOut = { t: 62, x: this.solid ? e.x : x, y: this.solid ? e.y : y, z: e.z ?? 0, dx, dy, color: skinOf(this.kinds, 1 - e.who).glow }
         this.shake = 50
         this.white = 1
       }
     }
+  }
+
+  /** 3D のとき。舞台は world3d.ts が描き、文字と画面全体の光をここで重ねる */
+  draw3(w: World3, still = false, title = false) {
+    const { c, solid } = this
+    if (!solid) return
+    if (!still) this.frame++
+    this.kinds = [w.fighters[0].kind, w.fighters[1].kind]
+    this.stage = w.stage
+    this.puffs = []
+    if (this.winner) return this.victory(w as unknown as World)
+    const busy = w.fighters.some((f) => f.state === 'attack' && f.move === 'ult') || w.shots.some((s) => ['hammer', 'spear', 'rain', 'gale', 'ghost', 'maw'].includes(s.kind))
+    this.dark += ((busy ? 1 : 0) - this.dark) * 0.16
+    w.fighters.forEach((f, i) => {
+      if (f.state === 'gone') {
+        this.bodies[i] = null
+        return
+      }
+      const speed = Math.hypot(f.vx, f.vz)
+      const m = move(f.kind, f.move)
+      const gone = f.state === 'attack' && !!m.vanish && f.t >= m.start && f.t < m.start + m.active
+      const { pose } = poseOf(f, this.frame, i, speed, this.frame / 3.4)
+      const flash = this.flash[i] > 0
+      if (flash && !still) this.flash[i]--
+      this.bodies[i] = { pose, flash, hide: gone || (f.safe > 0 && f.state !== 'dodge' && f.state !== 'attack' && this.frame % 6 < 3) }
+    })
+    const cut = w.cutin && w.cutin.t >= 30 ? { ...w.cutin, kind: 'cutin' as const } : undefined
+    if (cut) this.bodies[cut.who] = { pose: this.readyPose(w.fighters[cut.who].kind, cut.t), flash: false, hide: false }
+    solid.render(w, this.bodies, this.frame, this.dark, still, title ? { who: 0, t: 0, kind: 'title' } : cut)
+
+    c.clearRect(0, 0, this.w, this.h)
+    if (!title && !w.cutin) this.marks(w)
+    this.numbers(still, (x, y, z) => solid.spot(x, y, z))
+    this.names(still, (x, y, z) => solid.spot(x, y, z))
+    if (!title) this.screenEffects(w as unknown as World, still)
+    if (w.cutin) this.cutin(w as unknown as World)
+  }
+
+  /** 相手の名札と、注目の印。見えないときは、いる方向を示す */
+  private marks(w: World3) {
+    const { c } = this
+    const foe = w.fighters[1]
+    if (foe.state === 'gone') return
+    const skin = skinOf(this.kinds, 1)
+    const at = this.solid!.spot(foe.x, foe.y - 52, foe.z)
+    const out = !at.front || at.x < 20 || at.x > this.w - 20 || at.y < 20 || at.y > this.h - 20
+    c.textAlign = 'center'
+    c.lineJoin = 'round'
+    if (out) {
+      const a = Math.atan2(at.y - this.h / 2, (at.x - this.w / 2) * (at.front ? 1 : -1))
+      const x = this.w / 2 + Math.cos(a) * this.w * 0.42
+      const y = this.h / 2 + (at.front ? Math.sin(a) : Math.abs(Math.sin(a))) * this.h * 0.32
+      c.save()
+      c.translate(x, y)
+      c.rotate(a)
+      shape(c, skin.glow, () => {
+        c.moveTo(26, 0)
+        c.lineTo(-14, -20)
+        c.lineTo(-6, 0)
+        c.lineTo(-14, 20)
+        c.closePath()
+      }, 5)
+      c.restore()
+      return
+    }
+    const top = this.solid!.spot(foe.x, foe.y - KINDS[foe.kind].body.height * 1.5, foe.z)
+    c.font = `800 ${Math.max(16, Math.min(26, 24 * top.scale))}px ${MINCHO}`
+    c.lineWidth = 6
+    c.strokeStyle = INK
+    const label = `CPU ${KINDS[foe.kind].name}`
+    c.strokeText(label, top.x, top.y)
+    c.fillStyle = '#fff'
+    c.fillText(label, top.x, top.y)
+    if (this.solid!.lock) {
+      // 注目：四つのかぎ形が、相手を囲んで回る
+      const r = Math.max(30, 74 * at.scale)
+      c.save()
+      c.translate(at.x, at.y)
+      c.rotate(this.frame / 70)
+      for (const [w, col] of [[8, INK], [4, skin.glow]] as const) {
+        c.lineWidth = w
+        c.strokeStyle = col
+        for (let i = 0; i < 4; i++) {
+          c.beginPath()
+          c.arc(0, 0, r, (i * Math.PI) / 2 + 0.35, (i * Math.PI) / 2 + 1.2)
+          c.stroke()
+        }
+      }
+      c.restore()
+    }
+  }
+
+  /** ダメージの数字。大きいほど派手に */
+  private numbers(still: boolean, spot: (x: number, y: number, z: number) => { x: number; y: number; front: boolean }) {
+    const { c } = this
+    c.save()
+    c.textAlign = 'center'
+    c.lineJoin = 'round'
+    this.pops = this.pops.filter((p) => {
+      const t = 52 - p.life
+      const at = spot(p.x, p.y - t * 1.3, p.z)
+      if (at.front) {
+        const pop = 1 + Math.max(0, 1 - t / 8) * 1.4
+        c.globalAlpha = Math.min(1, p.life / 14)
+        c.font = `800 ${p.size * pop}px ${MINCHO}`
+        c.lineWidth = p.size * pop * 0.2
+        c.strokeStyle = INK
+        const x = at.x + p.dx * t
+        c.strokeText(p.text, x, at.y)
+        c.fillStyle = t < 5 ? '#fff' : p.color
+        c.fillText(p.text, x, at.y)
+      }
+      if (!still) p.life--
+      return p.life > 0
+    })
+    c.restore()
+  }
+
+  private names(still: boolean, spot: (x: number, y: number, z: number) => { x: number; y: number; front: boolean }) {
+    const { c } = this
+    c.save()
+    c.textAlign = 'center'
+    c.lineJoin = 'round'
+    this.calls = this.calls.filter((k) => {
+      const at = spot(k.x, k.y, k.z ?? 0)
+      if (at.front) {
+        c.globalAlpha = Math.min(1, k.life / 12)
+        c.font = `800 ${42 + Math.max(0, k.life - 38) * 5}px ${MINCHO}`
+        c.lineWidth = 10
+        c.strokeStyle = INK
+        c.strokeText(k.text, at.x, Math.max(150, at.y))
+        c.fillStyle = k.color
+        c.fillText(k.text, at.x, Math.max(150, at.y))
+      }
+      if (!still) k.life--
+      return k.life > 0
+    })
+    c.restore()
   }
 
   draw(w: World, still = false, title = false) {
@@ -183,8 +350,7 @@ export class View {
     this.stage = w.stage
     if (this.winner) return this.victory(w)
     this.follow(w, title)
-    if (this.solid) c.clearRect(0, 0, this.w, this.h)
-    else this.sky()
+    this.sky()
     this.gloom(w)
     c.save()
     if (this.calm.matches) this.shake = Math.min(this.shake, 4)
@@ -195,10 +361,8 @@ export class View {
     c.translate(this.w / 2, this.h / 2)
     c.scale(this.cam.zoom, this.cam.zoom)
     c.translate(-this.cam.x, -this.cam.y)
-    if (!this.solid) {
-      this.roof(w)
-      for (const p of w.plats.slice(1)) this.board(p)
-    }
+    this.roof(w)
+    for (const p of w.plats.slice(1)) this.board(p)
     for (const s of w.shots) if (s.kind === 'wall' || s.kind === 'trap' || s.kind === 'clone') this.shot(s)
     w.fighters.forEach((f, i) => this.fighter(w, f, i, !title && !w.cutin))
     for (const s of w.shots) if (s.kind !== 'wall' && s.kind !== 'trap' && s.kind !== 'clone') this.shot(s)
@@ -206,14 +370,10 @@ export class View {
     this.particles(still)
     this.callouts(still)
     c.restore()
-    if (!this.solid) this.weather()
+    this.weather()
     this.screenEffects(w, still)
     if (w.cutin) this.cutin(w)
-    if (this.solid) {
-      const cut = w.cutin && w.cutin.t >= 30 ? { ...w.cutin, kind: 'cutin' as const } : undefined
-      if (cut) this.bodies[cut.who] = { pose: this.readyPose(w.fighters[cut.who].kind, cut.t), flash: false, hide: false }
-      this.solid.render(w, this.bodies, { ...this.cam, shake: this.shake }, this.frame, this.dark, cut)
-    }
+    this.numbers(still, (x, y) => ({ x: (x - this.cam.x) * this.cam.zoom + this.w / 2, y: (y - this.cam.y) * this.cam.zoom + this.h / 2, front: !title }))
     if (!title && !w.cutin) w.fighters.forEach((f, i) => this.arrow(f, i))
   }
 
@@ -411,19 +571,8 @@ export class View {
     if (this.stage === 'snow') shape(c, '#fff', () => c.roundRect(p.x - p.half + 3, p.y - 3, p.half * 2 - 6, 9, 5), 3)
   }
 
-  /** 3D のときに、飛び道具のまわりへ重ねる火花 */
-  private sparks(s: Shot) {
-    const { glow } = skinOf(this.kinds, s.owner)
-    const many = s.kind === 'spear' || s.kind === 'gale' || s.kind === 'maw' ? 4 : 1
-    const every = ['arrow', 'trap', 'wall', 'clone', 'hammer'].includes(s.kind) ? 5 : 2
-    if (this.frame % every) return
-    for (let i = 0; i < many; i++)
-      this.puffs.push({ x: s.x + (Math.random() - 0.5) * s.w * 2, y: s.y + (Math.random() - 0.2) * s.h, vx: (Math.random() - 0.5) * 6 - s.vx * 0.2, vy: -2 - Math.random() * 5 * many, r: 6 + many * 2, life: 18, max: 18, color: s.kind === 'fire' ? '#ffc23d' : i % 2 ? '#fff' : glow, kind: s.kind === 'fire' ? 'flame' : 'spark' })
-  }
-
   private shot(s: Shot) {
     if (s.age < 0) return
-    if (this.solid) return this.sparks(s)
     const { c } = this
     const skin = skinOf(this.kinds, s.owner)
     const puff = (vx: number, vy: number, r: number, color: string, kind: Puff['kind'], dx = 0, dy = 0) =>
@@ -603,7 +752,6 @@ export class View {
 
   /** 業火天焦：焔の竜 */
   private dragon(f: Fighter, twin = false) {
-    if (this.solid) return
     if (!twin) this.dragon(f, true)
     const m = move(f.kind, 'ult')
     const p = (f.t - m.start) / m.active
@@ -669,12 +817,10 @@ export class View {
     if (this.dark < 0.02) return
     const { c, w: width, h } = this
     c.save()
-    if (!this.solid) {
-      c.globalAlpha = this.dark * 0.86
-      c.fillStyle = '#0a0512'
-      c.fillRect(0, 0, width, h)
-    }
-    if (who >= 0 && !this.solid) {
+    c.globalAlpha = this.dark * 0.86
+    c.fillStyle = '#0a0512'
+    c.fillRect(0, 0, width, h)
+    if (who >= 0) {
       const f = w.fighters[who]
       const skin = skinOf(this.kinds, who)
       const cx = (f.kind === 'guren' ? f.x + f.face * 250 : w.fighters[1 - who].x) - this.cam.x
@@ -748,8 +894,9 @@ export class View {
       const t = 62 - b.t
       const size = Math.min(width * 0.3, h * 0.42)
       const pop = 1 + Math.max(0, 1 - t / 7) * 1.5
-      const sx = Math.max(0, Math.min(width, (b.x - this.cam.x) * this.cam.zoom + width / 2))
-      const sy = Math.max(0, Math.min(h, (b.y - this.cam.y) * this.cam.zoom + h / 2))
+      const seen = this.solid ? this.solid.spot(b.x, b.y, b.z) : { x: (b.x - this.cam.x) * this.cam.zoom + width / 2, y: (b.y - this.cam.y) * this.cam.zoom + h / 2 }
+      const sx = Math.max(0, Math.min(width, seen.x))
+      const sy = Math.max(0, Math.min(h, seen.y))
       c.save()
       c.globalAlpha = Math.min(1, b.t / 14)
       c.translate(sx, sy)
@@ -790,7 +937,6 @@ export class View {
   }
 
   private fighter(w: World, f: Fighter, i: number, tag: boolean) {
-    this.bodies[i] = null
     if (f.state === 'gone') return
     const { c } = this
     const skin = skinOf(this.kinds, i)
@@ -799,47 +945,21 @@ export class View {
     const attacking = f.state === 'attack'
     const live = attacking && f.t >= m.start && f.t < m.start + m.active
     const speed = Math.hypot(f.vx, f.vy)
-    const running = f.ground && f.state === 'free' && Math.abs(f.vx) > 0.8
 
     if (f.state === 'hurt' && speed > 11 && this.frame % 2 === 0) this.puffs.push({ x: f.x, y: f.y - 45, vx: 0, vy: 0, r: 20, life: 24, max: 24, color: '#fff3dc', kind: 'puff' })
     if (live && f.move === 'rise' && this.frame % 2 === 0) this.puffs.push({ x: f.x, y: f.y, vx: 0, vy: 2, r: 19, life: 20, max: 20, color: f.kind === 'gougan' ? '#c9b8a6' : f.kind === 'guren' ? '#ff8a2a' : skin.glow, kind: 'puff' })
 
     const { glow } = skin
-    const pose: Pose = { time: this.frame + i * 40, run: running ? f.x / 15 : 0, air: !f.ground, rise: f.vy < 0, hurt: f.state === 'hurt' || f.state === 'dizzy' || f.state === 'held' }
-    let trail: number | null = null
-    if (attacking) {
-      const s = swing(f.kind, f.move, f.t, m.start, m.active, m.end)
-      pose.weapon = s.weapon
-      pose.reach = s.reach
-      pose.crouch = f.ground ? (live ? 7 : 4) : 0
-      pose.power = f.move === 'ult' ? 1 : live || f.t < m.start ? 0.6 : 0
-      trail = s.trail
-      if (f.move === 'rush') pose.tilt = live ? (f.kind === 'shigure' ? -0.25 : 0.3) : 0
-      if (f.move === 'riposte' && live) pose.tilt = 0.25
-      if (f.move === 'throw' && f.t < m.start) pose.crouch = 0
-      if (f.kind === 'guren' && f.move === 'burst' && live) pose.tilt = (f.t - m.start) * 0.62
-      if (live && f.move === 'air' && f.kind === 'gougan') pose.tilt = 0.2
-    } else if (f.state === 'charge') {
+    const { pose, trail } = poseOf(f, this.frame, i)
+    if (f.state === 'charge' && f.t > 8 && this.frame % 3 === 0) {
       const k = Math.min(1, f.t / 60)
-      pose.weapon = f.kind === 'shigure' ? (f.move === 'up' ? -86 : f.move === 'down' ? -20 : 0) : f.move === 'up' ? 50 : f.move === 'down' ? -20 : -165
-      pose.crouch = 8
-      pose.power = 0.3 + k * 0.7
-      if (f.t > 8) {
-        pose.tilt = Math.sin(this.frame * 1.9) * 0.015 * (1 + k * 2)
-        if (this.frame % 3 === 0) this.puffs.push({ x: f.x + (Math.random() - 0.5) * 60, y: f.y, vx: 0, vy: -4 - k * 4, r: 5 + k * 4, life: 18, max: 18, color: glow, kind: 'spark' })
-      }
+      this.puffs.push({ x: f.x + (Math.random() - 0.5) * 60, y: f.y, vx: 0, vy: -4 - k * 4, r: 5 + k * 6, life: 18, max: 18, color: glow, kind: 'spark' })
+      if (f.t % 12 === 0) this.puffs.push({ x: f.x, y: f.y - 45, vx: 0, vy: 0, r: 120 + k * 60, life: 14, max: 14, color: glow, kind: 'ring' })
     }
-    if (f.state === 'hurt') pose.tilt = -0.3 - (speed > 11 ? this.frame * 0.35 : 0)
-    if (f.state === 'dizzy') pose.tilt = Math.sin(this.frame / 9) * 0.16
-    if (f.state === 'shield') Object.assign(pose, { weapon: -80, crouch: 8, reach: 6 })
-    if (f.state === 'dodge') {
-      pose.tilt = f.ground && Math.abs(f.vx) > 3 ? (f.t / 25) * TAU * Math.sign(f.vx * f.face) : 0.25
-      pose.crouch = 9
-    }
-    if (f.state === 'helpless') Object.assign(pose, { tilt: Math.sin(this.frame / 10) * 0.2, weapon: 100 })
+    if (f.blaze > 0) this.puffs.push({ x: f.x + (Math.random() - 0.5) * 56, y: f.y - Math.random() * 70, vx: 0, vy: -3, r: 15, life: 16, max: 16, color: this.frame % 2 ? '#ff5a1f' : '#ffc23d', kind: 'flame' })
 
     // 残像：回避、突進、奥義
-    if (!this.solid && (f.state === 'dodge' || (live && (f.move === 'rush' || f.move === 'riposte'))))
+    if (f.state === 'dodge' || (live && (f.move === 'rush' || f.move === 'riposte')))
       for (const k of [3, 2, 1]) {
         c.save()
         c.globalAlpha = 0.13 * (4 - k)
@@ -860,8 +980,7 @@ export class View {
     if (trail !== null && pose.weapon !== undefined) this.slash(f, trail, pose.weapon, glow)
     const flash = this.flash[i] > 0
     if (flash) this.flash[i]--
-    if (this.solid) this.bodies[i] = { pose, flash, hide: f.safe > 0 && f.state !== 'dodge' && !attacking && this.frame % 6 < 3 }
-    else drawWarrior(c, f.kind, flash ? { main: '#fff', dark: '#ffe1c4', light: '#fff', cloth: '#fff', gold: '#fff', glow: '#ff4a36' } : skin, pose)
+    if (!(live && m.vanish)) drawWarrior(c, f.kind, flash ? { main: '#fff', dark: '#ffe1c4', light: '#fff', cloth: '#fff', gold: '#fff', glow: '#ff4a36' } : skin, pose)
     c.restore()
 
     if (f.state === 'shield') {
@@ -898,12 +1017,14 @@ export class View {
   /** 武器の先が通ったあとの軌跡 */
   private slash(f: Fighter, from: number, to: number, glow: string) {
     const { c } = this
-    const far = f.kind === 'shigure' ? 74 : f.kind === 'hayate' ? 100 : f.kind === 'yugen' ? 122 : f.kind === 'gougan' ? 100 : 112
+    const more = 1.12 + (f.power - 1) * 0.7 // 長おしした技ほど大きい
+    const base = f.kind === 'shigure' ? 74 : f.kind === 'hayate' ? 100 : f.kind === 'yugen' ? 122 : f.kind === 'gougan' ? 100 : 112
+    const far = base * more
     const [a, b] = [from, to].map((d) => (d * Math.PI) / 180)
     const back = b < a
     c.save()
     c.translate(24, -52)
-    for (const [r, color, alpha] of [[far, glow, 0.75], [far - 9, '#fff', 0.85]] as const) {
+    for (const [r, color, alpha] of [[far + 26, glow, 0.35], [far + 8, glow, 0.8], [far - 9, '#fff', 0.9]] as const) {
       c.globalAlpha = alpha
       c.fillStyle = color
       c.beginPath()
@@ -925,7 +1046,7 @@ export class View {
     const element = f.kind === 'guren' ? '#ff7a1f' : f.kind === 'gougan' ? '#b9a48c' : glow
     const random = () => Math.random() - 0.5
     if (f.move === 'ult') {
-      if (f.kind === 'guren') for (let i = 0; i < (this.solid ? 1 : 3); i++) puff(Math.random() * 1000 - 40, -Math.random() * 20, random() * 3, -8 - Math.random() * 10, 30, i % 2 ? '#ff5a1f' : '#ffc23d', 'flame', 28)
+      if (f.kind === 'guren') for (let i = 0; i < 3; i++) puff(Math.random() * 1000 - 40, -Math.random() * 20, random() * 3, -8 - Math.random() * 10, 30, i % 2 ? '#ff5a1f' : '#ffc23d', 'flame', 28)
       else if (f.kind === 'gougan') puff(random() * 160, 0, 0, -6 - Math.random() * 8, 11, i2(this.frame) ? '#8d93a8' : '#ffd23f', 'spark', 26)
       else puff(random() * 90, -40, random() * 2, -14, 9, glow, 'spark', 22)
       return
@@ -1010,10 +1131,8 @@ export class View {
     if (this.solid) {
       const bodies: (Body | null)[] = [null, null]
       bodies[v.who] = { pose: this.winPose(f.kind, t), flash: false, hide: false }
-      f.y = 0
-      f.x = 0
-      f.face = 1
-      this.solid.render(w, bodies, { ...this.cam, shake: 0 }, this.frame++, 0, { who: v.who, t, kind: 'win' })
+      Object.assign(f, { x: 0, y: 0, z: 0 })
+      this.solid.render(w as unknown as World3, bodies, this.frame++, 0, false, { who: v.who, t, kind: 'win' })
       c.clearRect(0, 0, width, h)
       this.petals(skin.glow, skin.gold, t)
       this.winnerText(k, skin, t, wide)

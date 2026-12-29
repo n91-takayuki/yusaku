@@ -31,9 +31,9 @@ export function createAssist(who: 0 | 1) {
         if (falling) aim = { x: -Math.sign(me.x) * 0.4, y: -1 }
         else if (me.kind === 'shigure') aim = near < 150 ? { x: to, y: 0 } : near < 260 ? { x: 0, y: 1 } : { x: 0, y: 0 }
         else if (me.kind === 'yugen') aim = near < 110 ? { x: 0, y: 1 } : near < 270 && Math.abs(dy) < 70 ? { x: to, y: 0 } : { x: 0, y: 0 }
-        else if (me.kind === 'hayate') aim = near < 130 ? { x: 0, y: 1 } : near < 260 ? { x: to, y: 0 } : { x: 0, y: 0 }
+        else if (me.kind === 'hayate') aim = near < 130 ? { x: 0, y: 1 } : near < 400 ? { x: to, y: 0 } : { x: 0, y: 0 }
         else if (me.kind === 'gougan') aim = near < 170 && Math.abs(dy) < 80 ? { x: to, y: 0 } : { x: 0, y: 1 }
-        else aim = foe.state === 'attack' && near < 170 ? { x: 0, y: 0 } : near < 110 && Math.abs(dy) < 120 ? { x: 0, y: 1 } : { x: to, y: 0 }
+        else aim = foe.state === 'attack' && near < 170 ? { x: 0, y: 0 } : me.blaze <= 0 && near > 260 ? { x: 0, y: 1 } : { x: to, y: 0 }
       } else if (near < 90 && dy < -80) aim = { x: 0, y: -1 }
       else if (!me.ground && near < 60 && dy > 50) aim = { x: 0, y: 1 }
       else if (near < 60 && foe.damage < 30 && me.kind !== 'shigure') aim = { x: 0, y: 0 }

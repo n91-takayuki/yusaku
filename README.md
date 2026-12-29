@@ -14,11 +14,13 @@
 | `src/controls.ts` | スティック、ボタン、キーボード |
 | `src/warriors.ts` | キャラと武器の絵、武器の振り方 |
 | `src/stages.ts` / `src/scenery.ts` | 舞台の足場 / 舞台の色 |
-| `src/model3d.ts` / `src/world3d.ts` | 3D のキャラ / 3D の舞台と飛び道具 |
+| `src/sim3.ts` / `src/cpu3.ts` | 3D（背中越し視点）のルール / CPU |
+| `src/model3d.ts` / `src/world3d.ts` / `src/fx3d.ts` | 3D のキャラ / 舞台とカメラ / 技の光 |
+| `src/ownsong.ts` | 自分の曲を端末の中で流す |
 | `src/draw.ts` | 屋根、背景、技と奥義の演出 |
 | `src/sound.ts` / `src/music.ts` | 効果音 / BGM（オリジナル曲） |
 
-PC では、矢印キー / WASD で移動、スペースでジャンプ、J でこうげき、K でわざ、L でガード、O で回避、I で奥義。
+PC では、矢印キー / WASD で移動、スペースでジャンプ、J でこうげき、K でわざ、L でガード、O で回避、I で奥義、U で注目（3D）。
 
 ## 公開の設定（最初に1回）
 1. Settings → Pages → Build and deployment → Source を **GitHub Actions** にする

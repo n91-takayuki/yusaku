@@ -3,9 +3,12 @@ import { registerSW } from 'virtual:pwa-register'
 import { createAssist } from './assist'
 import { Controls, type Mode } from './controls'
 import { createCpu, LEVELS, type Level } from './cpu'
-import { View } from './draw'
+import { bigNumber, View } from './draw'
 import { KINDS, type KindName } from './kinds'
 import { STAGES, type StageName } from './stages'
+import { createAssist3, createCpu3 } from './cpu3'
+import { choose, forget, own, playOwn, recall } from './ownsong'
+import { createWorld3, idle3, step3, type World3 } from './sim3'
 import { createWorld, idle, RULES, STAGE_NAMES, step, type World } from './sim'
 import { duckMusic, hurryMusic, music, playMusic, pumpMusic } from './music'
 import { audio, play, sound, unlock } from './sound'
@@ -35,10 +38,25 @@ let screen: Screen = 'title'
 const NAMES = Object.keys(KINDS) as KindName[]
 const any = () => NAMES[Math.floor(Math.random() * NAMES.length)]
 const anyStage = () => STAGE_NAMES[Math.floor(Math.random() * STAGE_NAMES.length)]
-const demo = () => createWorld([any(), any()], anyStage())
-let world: World = demo()
+/** 3D のときは、舞台を自由に動ける別のルールで戦う */
+let deep: World3 | null = null
+const pair = (): [KindName, KindName] => [any(), any()]
 let cpus = [createCpu(0), createCpu(1)]
 let assist = createAssist(0)
+let world: World = createWorld(pair(), anyStage())
+let cpus3 = [createCpu3(0), createCpu3(1)]
+let assist3 = createAssist3(0)
+function begin(kinds: [KindName, KindName], at: StageName, level: Level = 'normal') {
+  cpus = [createCpu(0), createCpu(1, level)]
+  cpus3 = [createCpu3(0), createCpu3(1, level)]
+  assist = createAssist(0)
+  assist3 = createAssist3(0)
+  deep = view.solid ? createWorld3(kinds, at) : null
+  // 表示や音は、2D と 3D で同じ形のデータを見る
+  world = deep ? (deep as unknown as World) : createWorld(kinds, at)
+  view.reset()
+  if (deep) view.solid!.home(deep)
+}
 let ending = 0
 
 const view = new View($<HTMLCanvasElement>('view'))
@@ -90,12 +108,12 @@ for (const group of ['you', 'foe']) {
 const you = choice<KindName>('you', 'guren', NAMES, (v) => {
   const { tool, name, yomi, weapon, hint, specials, ultYomi } = KINDS[v]
   $('specials').innerHTML = `<dt>${ruby(name, yomi)}<small>${tool}の付喪神・${weapon}</small></dt><dd class="hint">${hint}</dd>${[
-    ['そのまま', specials.steam], ['横', specials.rush], ['上', specials.rise], ['下', specials.burst],
-  ].map(([way, move]) => `<dd>${way}<b>${move}</b></dd>`).join('')}<dd class="ult">奥義<b>${ruby(specials.ult, ultYomi)}</b></dd>`
+    ['そのまま', 'そのまま', specials.steam], ['横', '前', specials.rush], ['上', '落ちそうなとき', specials.rise], ['下', '横・うしろ', specials.burst],
+  ].map(([flat, solid, move]) => `<dd><span class="only2">${flat}</span><span class="only3">${solid}</span><b>${move}</b></dd>`).join('')}<dd class="ult">奥義<b>${ruby(specials.ult, ultYomi)}</b></dd>`
 })
 for (const name of STAGE_NAMES) {
   const label = document.createElement('label')
-  label.innerHTML = `<input type="radio" name="stage" value="${name}" /><b>${ruby(STAGES[name].name, STAGES[name].yomi)}</b><small>${STAGES[name].note}</small>`
+  label.innerHTML = `<input type="radio" name="stage" value="${name}" /><b>${ruby(STAGES[name].name, STAGES[name].yomi)}</b><small class="only2">${STAGES[name].note}</small>`
   $('stage').append(label)
 }
 $('stage').insertAdjacentHTML('beforeend', '<label><input type="radio" name="stage" value="random" /><b>おまかせ</b><small>どこになるか</small></label>')
@@ -115,7 +133,9 @@ async function setLook(v: '2d' | '3d') {
   }
   // 読み込み中に選び直された場合に備えて、今の選択に合わせる
   view.solid = look.value === '3d' ? solid : null
+  controls.free = !!view.solid
   document.body.classList.toggle('solid', !!view.solid)
+  if (screen === 'title') begin(pair(), anyStage())
 }
 const foe = choice<KindName | 'random'>('foe', 'gougan', [...NAMES, 'random'])
 const level = choice<Level>('level', 'normal', Object.keys(LEVELS))
@@ -134,28 +154,39 @@ function toggle(id: string, label: string, target: { on: boolean }, changed?: ()
 }
 toggle('sound', '効果音', sound)
 toggle('music', '曲', music, () => music.on || playMusic(null))
+const songName = () => {
+  $('songName').textContent = own.name ? `試合の曲：${own.name}` : '試合の曲：付喪烈戦（オリジナル）'
+  $('songOff').hidden = !own.name
+}
+void recall().then(songName)
+$<HTMLInputElement>('songFile').addEventListener('change', async (e) => {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  $('songName').textContent = '読み込み中…'
+  if (await choose(file)) songName()
+  else $('songName').textContent = 'この曲は再生できません。MP3 や M4A のファイルを選んでください'
+  input.value = ''
+})
+$('songOff').addEventListener('click', () => void forget().then(songName))
+
 // iPad では、画面に触れるまで音を出せない
 addEventListener('pointerup', unlock)
 
 function start() {
   unlock()
-  world = createWorld([you.value, foe.value === 'random' ? any() : foe.value], stage.value === 'random' ? anyStage() : stage.value)
-  cpus = [createCpu(0), createCpu(1, level.value)]
+  begin([you.value, foe.value === 'random' ? any() : foe.value], stage.value === 'random' ? anyStage() : stage.value, level.value)
   const kinds = world.fighters.map((f) => f.kind) as [KindName, KindName]
   document.querySelectorAll<HTMLCanvasElement>('.face').forEach((el, i) => face(el, kinds[i % 2], i % 2, kinds))
   document.querySelectorAll('.who').forEach((el, i) => (el.textContent = `${i % 2 ? 'CPU' : 'きみ'} ${KINDS[kinds[i % 2]].name}`))
-  assist = createAssist(0)
   ending = 0
   slow = 0
-  view.reset()
   playMusic(null)
   show('play')
 }
 function home() {
   if (screen === 'help') return show('title')
-  world = demo()
-  cpus = [createCpu(0), createCpu(1)]
-  view.reset()
+  begin(pair(), anyStage())
   playMusic(null)
   show('title')
 }
@@ -198,7 +229,7 @@ let bannerLeft = 0
 function hud() {
   world.fighters.forEach((f, i) => {
     const card = cards[i]
-    write(card.damage, f.state === 'gone' ? '--' : `${Math.floor(f.damage)}%`)
+    write(card.damage, f.state === 'gone' ? '--' : bigNumber(f.damage))
     // ダメージがたまるほど、白から赤へ
     card.damage.style.color = `color-mix(in oklab, #ff4a36 ${Math.min(100, f.damage / 1.4)}%, #fff)`
     card.gauge.style.setProperty('--g', `${f.gauge}%`)
@@ -246,23 +277,37 @@ function result() {
   show('result')
 }
 
+function advance(mine: () => void) {
+  if (deep) view.solid?.react(deep.events, deep)
+  view.react(world.events, world)
+  mine()
+}
 function tick() {
   if (screen === 'title' || screen === 'help') {
     // タイトルのうしろでは、CPU同士が戦う
-    if (world.phase === 'over') world = demo()
-    step(world, [cpus[0](world), cpus[1](world)])
-    view.react(world.events, world)
-    return
+    if (world.phase === 'over') begin(pair(), anyStage())
+    if (deep) step3(deep, [cpus3[0](deep), cpus3[1](deep)])
+    else step(world, [cpus[0](world), cpus[1](world)])
+    return advance(() => {})
   }
   if (screen === 'victory' && ++ending > 270) return result()
   if (screen !== 'play') return
   // 撃破の瞬間は、3回に1回だけ進めてスローにする
   if (slow > 0 && slow-- % 3) return
-  const input = controls.read()
-  const mine = world.phase === 'over' ? idle() : controls.mode === 'easy' ? assist(world, input) : input
-  step(world, [mine, cpus[1](world)])
-  view.react(world.events, world)
-  play(world.events, world.fighters.map((f) => f.kind) as [KindName, KindName])
+  const over = world.phase === 'over'
+  if (deep && view.solid) {
+    const cam = view.solid
+    if (controls.takeLock()) cam.lock = !cam.lock
+    $('lock').classList.toggle('full', cam.lock)
+    const drag = controls.takeDrag()
+    cam.turn(drag.x, drag.y)
+    const input = { ...controls.read(), cam: cam.yaw }
+    step3(deep, [over ? idle3() : controls.mode === 'easy' ? assist3(deep, input) : input, cpus3[1](deep)])
+  } else {
+    const input = controls.read()
+    step(world, [over ? idle() : controls.mode === 'easy' ? assist(world, input) : input, cpus[1](world)])
+  }
+  advance(() => play(world.events, world.fighters.map((f) => f.kind) as [KindName, KindName]))
   hud()
   if (world.events.some((e) => e.type === 'ko')) slow = world.phase === 'over' ? 80 : 34
   if (world.phase === 'over' && ++ending > 60) {
@@ -277,6 +322,10 @@ function tick() {
 let last = performance.now()
 let rest = 0
 function score() {
+  // 自分の曲を選んでいれば、試合中はそれを流す
+  const mine = own.name !== '' && music.on && (screen === 'play' || screen === 'pause')
+  playOwn(mine, screen === 'pause' ? 0.25 : world.cutin ? 0.35 : world.phase === 'over' ? 0.4 : 1)
+  if (mine) return playMusic(null)
   if (!music.on) return
   if (screen === 'pause') return duckMusic(0.25)
   playMusic(screen === 'play' ? 'battle' : screen === 'victory' || screen === 'result' ? 'victory' : 'title')
@@ -295,12 +344,14 @@ function loop(now: number) {
     rest -= 1000 / 60
   }
   score()
-  view.draw(world, screen === 'pause', screen === 'title' || screen === 'help')
+  const title = screen === 'title' || screen === 'help'
+  if (deep && view.solid) view.draw3(deep, screen === 'pause', title)
+  else view.draw(world, screen === 'pause', title)
   requestAnimationFrame(loop)
 }
 requestAnimationFrame(loop)
 
 document.addEventListener('gesturestart', (e) => e.preventDefault())
 document.querySelectorAll('.rules').forEach((el) => (el.textContent = `${RULES.seconds / 60}分・${RULES.stocks}ストック`))
-if (import.meta.env.DEV) Object.assign(window, { game: () => world, drawWarrior, skinOf, play })
+if (import.meta.env.DEV) Object.assign(window, { game: () => world, cam: () => view.solid, drawWarrior, skinOf, play })
 registerSW({ immediate: true })
