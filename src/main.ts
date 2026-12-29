@@ -85,8 +85,8 @@ for (const group of ['you', 'foe']) {
   }
 }
 const you = choice<KindName>('you', 'guren', NAMES, (v) => {
-  const { tool, name, yomi, weapon, specials, ultYomi } = KINDS[v]
-  $('specials').innerHTML = `<dt>${ruby(name, yomi)}<small>${tool}の付喪神・${weapon}</small></dt>${[
+  const { tool, name, yomi, weapon, hint, specials, ultYomi } = KINDS[v]
+  $('specials').innerHTML = `<dt>${ruby(name, yomi)}<small>${tool}の付喪神・${weapon}</small></dt><dd class="hint">${hint}</dd>${[
     ['そのまま', specials.steam], ['横', specials.rush], ['上', specials.rise], ['下', specials.burst],
   ].map(([way, move]) => `<dd>${way}<b>${move}</b></dd>`).join('')}<dd class="ult">奥義<b>${ruby(specials.ult, ultYomi)}</b></dd>`
 })
@@ -179,6 +179,8 @@ function hud() {
   write($('time'), world.sudden ? '延長戦' : clockText(world.time))
   $('time').classList.toggle('hurry', !world.sudden && world.time < 600)
 
+  // 奥義の演出中は、字幕が見えるようにボタンを隠す（押すことはできる）
+  document.body.classList.toggle('cutin', !!world.cutin)
   if (world.phase === 'ready') {
     const n = Math.ceil(world.wait / 50)
     banner = world.sudden && world.wait > 50 ? '延長戦！' : n > 0 ? String(n) : ''
@@ -226,7 +228,7 @@ function tick() {
   const mine = world.phase === 'over' ? idle() : controls.mode === 'easy' ? assist(world, input) : input
   step(world, [mine, cpus[1](world)])
   view.react(world.events, world)
-  play(world.events)
+  play(world.events, world.fighters.map((f) => f.kind) as [KindName, KindName])
   hud()
   if (world.phase === 'over' && ++ending > 110) result()
 }

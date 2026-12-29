@@ -1,3 +1,4 @@
+import { KINDS } from './kinds'
 import { FLOOR, idle, type Input, type World } from './sim'
 
 /**
@@ -64,9 +65,31 @@ export function createCpu(who: 0 | 1, name: Level = 'normal', random: () => numb
       return { ...plan }
     }
 
-    const threat =
-      ((foe.state === 'attack' || foe.state === 'charge') && near < 150 && Math.abs(dy) < 130) ||
-      w.shots.some((s) => s.owner !== who && Math.sign(me.x - s.x) === Math.sign(s.vx) && Math.abs(me.x - s.x) < 170)
+    const k = KINDS[me.kind]
+    const danger = w.shots.some((s) => s.owner !== who && s.age >= 0 && !s.spent && (s.kind === 'arrow' || s.kind === 'wave') && Math.sign(me.x - s.x) === Math.sign(s.vx) && Math.abs(me.x - s.x) < 190)
+    const threat = ((foe.state === 'attack' || foe.state === 'charge') && near < 150 && Math.abs(dy) < 130) || danger
+    // 大槌の影や、矢の雨からは逃げる
+    const doom = w.shots.find((s) => s.owner !== who && (s.kind === 'hammer' || s.kind === 'spear') && !s.spent && Math.abs(s.x - me.x) < s.w + 70)
+    if (doom && random() < level.guard + 0.2) {
+      plan.x = (Math.sign(me.x - doom.x) || 1) * (Math.abs(me.x) > FLOOR - 60 ? -1 : 1)
+      plan.dodge = me.dodgeCool <= 0
+      return { ...plan }
+    }
+    // 紅蓮は返し技、剛巌は岩壁で受ける
+    if (threat && me.kind === 'guren' && !danger && random() < level.guard * 0.5) {
+      plan.special = true
+      return { ...plan }
+    }
+    if (danger && me.kind === 'gougan' && me.ground && me.face === to && random() < level.guard * 0.7) {
+      plan.special = true
+      return { ...plan }
+    }
+    if (danger && !k.range && near > 150 && random() < 0.35 + level.dodge) {
+      plan.x = to
+      if (me.dodgeCool <= 0 && random() < 0.5) plan.dodge = true
+      else plan.jump = me.ground !== null
+      return { ...plan }
+    }
     if (threat && me.ground && random() < level.guard) {
       plan.shield = true
       wait = 16
@@ -79,8 +102,57 @@ export function createCpu(who: 0 | 1, name: Level = 'normal', random: () => numb
       wait = 12
       return { ...plan }
     }
-    if (me.gauge >= 100 && near < 230 && Math.abs(dy) < 80 && foe.safe <= 0 && random() < level.ult) {
+    if (me.gauge >= 100 && near < (me.kind === 'guren' ? 480 : 900) && Math.abs(dy) < 150 && foe.safe <= 0 && random() < level.ult) {
       plan.ult = true
+      return { ...plan }
+    }
+
+    if (k.range) {
+      const wall = Math.abs(me.x) > FLOOR - 110
+      if (near < 150 && Math.abs(dy) < 100) {
+        // 近づかれた：下がるか、足もとを払う
+        const r = random()
+        if (r < level.attack * 0.6 && !wall) {
+          plan.special = true
+          plan.x = to
+        } else if (r < level.attack) {
+          plan.attack = true
+          plan.y = random() < 0.6 ? 1 : 0
+          hold = 3
+        } else plan.x = wall ? to : -to
+        if (wall && random() < 0.4) plan.jump = true
+        return { ...plan }
+      }
+      if (random() < level.attack) {
+        if (Math.abs(dy) < 70) {
+          const r = random()
+          if (r < 0.16 && near < 330) {
+            plan.special = true
+            plan.y = 1
+          } else if (r < 0.4 && me.face === to) plan.special = true
+          else {
+            plan.attack = true
+            plan.x = to
+            hold = random() < level.charge && near > 260 ? 34 : 3
+          }
+        } else if (dy < 0 && near < 110) {
+          plan.attack = true
+          plan.y = -1
+          hold = 3
+        } else if (dy > 0 && !me.ground) {
+          plan.attack = true
+          plan.x = near > 90 ? to : 0
+          plan.y = near > 90 ? 0 : 1
+        } else plan.x = to * 0.6
+        return { ...plan }
+      }
+      plan.x = near < k.range ? (wall ? 0 : -to) : near > k.range + 160 ? to : 0
+      return { ...plan }
+    }
+    // ガードしている相手は、つかむ
+    if (me.kind === 'gougan' && near < 170 && Math.abs(dy) < 70 && random() < (foe.state === 'shield' ? level.attack : level.attack * 0.25)) {
+      plan.special = true
+      plan.x = to
       return { ...plan }
     }
 
@@ -114,11 +186,13 @@ export function createCpu(who: 0 | 1, name: Level = 'normal', random: () => numb
       return { ...plan }
     }
     const r = random()
-    if (near > 260 && Math.abs(dy) < 70 && r < 0.3) {
-      // その場で湯気を打つ。向きを合わせるため、先に相手のほうを向く
-      if (me.face === to) plan.special = true
-      else plan.x = to * 0.5
-    } else if (near > 140 && near < 300 && Math.abs(dy) < 60 && r < 0.42 && Math.abs(foe.x) < FLOOR - 120) {
+    if (me.kind === 'gougan' && near > 130 && near < 340 && Math.abs(dy) < 50 && r < 0.25) {
+      plan.special = true
+      plan.y = 1
+    } else if (me.kind === 'guren' && near < 150 && Math.abs(dy) < 90 && r < 0.2) {
+      plan.special = true
+      plan.y = 1
+    } else if (me.kind === 'guren' && near > 140 && near < 330 && Math.abs(dy) < 60 && r < 0.42 && Math.abs(foe.x) < FLOOR - 120) {
       plan.x = to
       plan.special = true
     } else {

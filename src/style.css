@@ -309,6 +309,14 @@ body {
   }
 }
 
+#controls > * {
+  transition: opacity 0.12s;
+}
+
+.cutin #controls > * {
+  opacity: 0;
+}
+
 #controls .on:not(#stick) {
   transform: scale(0.92);
   filter: brightness(1.15);
@@ -564,6 +572,10 @@ ruby rt {
 #specials dt small {
   margin-left: 10px;
   font: 15px 'Hiragino Maru Gothic ProN', system-ui, sans-serif;
+}
+
+#specials .hint {
+  grid-column: 1 / -1;
 }
 
 #specials .ult {

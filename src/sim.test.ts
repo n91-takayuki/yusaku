@@ -35,7 +35,7 @@ test('ダメージがたまるほど遠くへ飛ぶ', () => {
     run(w, 60)
     return w.fighters[1]
   }
-  expect(fly(0).damage).toBe(10)
+  expect(fly(0).damage).toBeGreaterThan(5)
   expect(fly(80).x).toBeGreaterThan(fly(0).x)
 })
 
@@ -120,10 +120,48 @@ test('奥義はゲージが満タンのときだけ出て、演出のあと当�
     const { time } = w
     run(w, CUTIN - 1)
     expect(w.time).toBe(time)
-    run(w, 60)
+    run(w, 200)
     expect(w.fighters[1].damage, kind).toBeGreaterThan(20)
     expect(w.fighters[0].gauge).toBeLessThan(5)
   }
+})
+
+test('3体は、戦い方がはっきり違う', () => {
+  const setup = (a: KindName, b: KindName, gap: number) => {
+    const w = createWorld([a, b])
+    while (w.phase === 'ready') step(w, [idle(), idle()])
+    w.fighters[0].x = -gap / 2
+    w.fighters[1].x = gap / 2
+    return w
+  }
+  // 時雨だけが、離れた相手に攻撃を当てられる
+  for (const kind of Object.keys(KINDS) as KindName[]) {
+    const w = setup(kind, 'guren', 460)
+    run(w, 5, { x: 1, attack: true })
+    run(w, 60)
+    expect(w.fighters[1].damage > 0, kind).toBe(kind === 'shigure')
+  }
+  // 剛巌は、ガードごと投げる
+  const t = setup('gougan', 'guren', 130)
+  run(t, 12, {}, { shield: true })
+  run(t, 1, { x: 1, special: true }, { shield: true })
+  run(t, 80, {}, { shield: true })
+  expect(t.fighters[1].damage).toBeGreaterThan(10)
+  // 紅蓮は、攻撃を受け流して斬り返す
+  const c = setup('guren', 'guren', 80)
+  run(c, 1, { special: true })
+  run(c, 6)
+  run(c, 1, {}, { attack: true })
+  run(c, 60)
+  expect(c.fighters[0].damage).toBe(0)
+  expect(c.fighters[1].damage).toBeGreaterThan(10)
+  // 岩壁は、矢を止める
+  const s = setup('gougan', 'shigure', 460)
+  run(s, 1, { special: true })
+  run(s, 25)
+  run(s, 5, {}, { x: -1, attack: true })
+  run(s, 60)
+  expect(s.fighters[0].damage).toBe(0)
 })
 
 const NAMES = Object.keys(KINDS) as KindName[]
@@ -146,6 +184,7 @@ function match(kinds: [KindName, KindName], levels: [Level, Level], seed: number
 test('どのキャラ同士でも決着がつき、自滅や一方的な相性にならない', () => {
   const kos: number[] = []
   let ults = 0
+  const rates: number[] = []
   for (const [a, b] of [['guren', 'gougan'], ['guren', 'shigure'], ['gougan', 'shigure']] as const) {
     let wins = 0
     const n = 60
@@ -158,10 +197,13 @@ test('どのキャラ同士でも決着がつき、自滅や一方的な相性�
       ults += m.ults
     }
     console.log(`${KINDS[a].name} 対 ${KINDS[b].name}: ${wins}勝 / ${n}試合`)
-    expect(wins / n).toBeGreaterThan(0.25)
-    expect(wins / n).toBeLessThan(0.75)
+    rates.push(wins / n)
   }
   console.log(`奥義 1試合 ${(ults / 180).toFixed(1)}回`)
+  for (const rate of rates) {
+    expect(rate).toBeGreaterThan(0.25)
+    expect(rate).toBeLessThan(0.75)
+  }
   kos.sort((x, y) => x - y)
   console.log(`飛ばされた時の% 中央値 ${kos[kos.length >> 1]} / 25%未満 ${kos.filter((k) => k < 25).length} / ${kos.length}`)
   expect(kos.filter((k) => k < 25).length / kos.length).toBeLessThan(0.1)

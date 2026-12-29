@@ -1,3 +1,4 @@
+import type { KindName } from './kinds'
 import type { GameEvent } from './sim'
 
 // 効果音はすべてその場で合成する。素材ファイルは使わない
@@ -5,12 +6,20 @@ let ctx: AudioContext | null = null
 let noise: AudioBuffer | null = null
 export const sound = { on: true }
 export const audio = () => ctx
+let bus: AudioNode | null = null
 
 /** iPad では、画面を触ったときに呼ばないと音が出ない */
 export function unlock() {
   ctx ??= new AudioContext()
   if (ctx.state !== 'running') void ctx.resume()
   if (noise) return
+  // 大きな音が重なっても割れないようにまとめる
+  const press = ctx.createDynamicsCompressor()
+  press.threshold.value = -9
+  press.ratio.value = 14
+  press.attack.value = 0.002
+  press.connect(ctx.destination)
+  bus = press
   noise = ctx.createBuffer(1, ctx.sampleRate / 2, ctx.sampleRate)
   const data = noise.getChannelData(0)
   for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
@@ -21,7 +30,7 @@ function envelope(volume: number, length: number, delay: number) {
   const t = ctx!.currentTime + delay
   g.gain.setValueAtTime(volume, t)
   g.gain.exponentialRampToValueAtTime(0.001, t + length)
-  g.connect(ctx!.destination)
+  g.connect(bus!)
   return { g, t }
 }
 function tone(from: number, to: number, length: number, volume: number, type: OscillatorType = 'triangle', delay = 0) {
@@ -34,36 +43,95 @@ function tone(from: number, to: number, length: number, volume: number, type: Os
   o.start(t)
   o.stop(t + length)
 }
-function hiss(frequency: number, length: number, volume: number) {
-  const { g, t } = envelope(volume, length, 0)
+function hiss(frequency: number, length: number, volume: number, delay = 0, to = frequency) {
+  const { g, t } = envelope(volume, length, delay)
   const s = ctx!.createBufferSource()
   const f = ctx!.createBiquadFilter()
   s.buffer = noise
   f.type = 'bandpass'
-  f.frequency.value = frequency
+  f.frequency.setValueAtTime(frequency, t)
+  f.frequency.exponentialRampToValueAtTime(to, t + length)
   s.connect(f).connect(g)
-  s.start(t, 0, length)
+  s.loop = true
+  s.start(t)
+  s.stop(t + length)
 }
 
-export function play(events: GameEvent[]) {
+/** 腹に響く太鼓と爆発 */
+function boom(volume: number, delay = 0) {
+  tone(170, 38, 1.3, volume, 'sine', delay)
+  tone(90, 44, 0.5, volume * 0.7, 'square', delay)
+  hiss(420, 1.1, volume, delay, 90)
+  hiss(2600, 0.18, volume * 0.5, delay)
+}
+function gong(volume: number, delay = 0) {
+  for (const [f, v, n] of [[110, 1, 3], [163, 0.7, 2.6], [241, 0.55, 2], [322, 0.4, 1.5], [467, 0.25, 1]]) tone(f, f * 0.992, n, volume * v, 'triangle', delay)
+}
+
+/** 奥義を使った瞬間から、攻撃が始まるまで（2秒） */
+function ultimate(kind: KindName) {
+  boom(1)
+  gong(0.45)
+  for (const n of [131, 196, 262, 311]) tone(n, n, 0.7, 0.13, 'sawtooth') // 金管の一撃
+  boom(0.8, 0.56) // 帯が開く
+  hiss(300, 1.3, 0.3, 0.6, 5200) // 高まり
+  for (let i = 0; i < 4; i++) tone(220 - i * 12, 60, 0.22, 0.6, 'triangle', 0.7 + i * 0.066) // 一文字ずつ
+  if (kind === 'guren') {
+    tone(65, 260, 1.1, 0.28, 'sawtooth', 0.95) // 竜の声
+    tone(98, 330, 1, 0.2, 'square', 1)
+  } else if (kind === 'gougan') for (let i = 0; i < 5; i++) tone(95, 42, 0.25, 0.5, 'sine', 1 + i * 0.18) // 地鳴り
+  else for (let i = 0; i < 9; i++) tone(880 * 2 ** (i / 6), 860 * 2 ** (i / 6), 0.5, 0.08, 'sine', 0.95 + i * 0.09) // 水の鈴
+}
+
+export function play(events: GameEvent[], kinds: [KindName, KindName]) {
   if (!sound.on || ctx?.state !== 'running') return
   for (const e of events) {
     if (e.type === 'hit') {
       const k = Math.min(1, e.speed / 20)
       hiss(900 - k * 500, 0.1 + k * 0.16, 0.5 + k * 0.4)
       tone(260 - k * 90, 55, 0.12 + k * 0.2, 0.35 + k * 0.25)
-      tone(1250, 900, 0.16, 0.07, 'square') // やかんの金属音
+      tone(1250, 900, 0.16, 0.07, 'square') // 金属音
     } else if (e.type === 'swing') {
       hiss(1700, 0.09, 0.16)
       if (e.move === 'side' || e.move === 'up') tone(2100, 3200, 0.12, 0.04) // 刃の音
-      if (['steam', 'rush', 'rise', 'burst'].includes(e.move)) tone(180, 720, 0.18, 0.13, 'sawtooth')
-    } else if (e.type === 'ult') {
-      hiss(500, 0.5, 0.6)
-      tone(70, 40, 0.9, 0.6, 'sine')
-      tone(330, 1320, 1.1, 0.1, 'sawtooth', 0.1)
-      tone(1760, 1740, 0.5, 0.12, 'triangle', 0.16)
+      const kind = kinds[e.who]
+      if (['steam', 'rush', 'rise', 'burst'].includes(e.move)) {
+        if (kind === 'guren') hiss(600, 0.35, 0.4, 0, 2400)
+        else if (kind === 'gougan') tone(120, 55, 0.35, 0.4)
+        else tone(740, 1480, 0.22, 0.12, 'sine')
+      }
+      if (e.move === 'ult' && kind === 'guren') {
+        // 竜の咆哮（演出が終わってから）
+        const at = 2.1
+        tone(70, 210, 1.1, 0.4, 'sawtooth', at)
+        tone(105, 160, 1.1, 0.25, 'square', at)
+        hiss(500, 1.2, 0.6, at, 1500)
+      }
+    } else if (e.type === 'ult') ultimate(kinds[e.who])
+    else if (e.type === 'finish') {
+      boom(1)
+      boom(0.7, 0.14)
+      gong(0.4)
+      tone(2200, 300, 0.9, 0.12, 'sawtooth')
+    } else if (e.type === 'slam') boom(0.85)
+    else if (e.type === 'counter') {
+      tone(2600, 2560, 0.6, 0.2)
+      tone(3900, 3860, 0.4, 0.1)
+      hiss(3000, 0.15, 0.3)
+    } else if (e.type === 'armor') tone(210, 120, 0.12, 0.25, 'square')
+    else if (e.type === 'grab') tone(160, 80, 0.2, 0.4)
+    else if (e.type === 'spawn') {
+      if (e.kind === 'arrow') {
+        tone(520, 180, 0.12, 0.14) // 弦
+        hiss(3200, 0.14, 0.2)
+      } else if (e.kind === 'rain') hiss(4200, 0.12, 0.22, 0, 900)
+      else if (e.kind === 'spear') {
+        tone(1800, 120, 0.7, 0.3, 'sawtooth')
+        boom(0.7, 0.3)
+      } else if (e.kind === 'wall' || e.kind === 'wave') boom(0.3)
+      else if (e.kind === 'trap' || e.kind === 'clone') tone(420, 900, 0.3, 0.14, 'sine')
+      else if (e.kind === 'hammer') hiss(200, 0.7, 0.5, 0, 1800)
     } else if (e.type === 'dodge') hiss(900, 0.16, 0.2)
-    else if (e.type === 'shot') hiss(4200, 0.24, 0.22)
     else if (e.type === 'jump') tone(280, 560, 0.1, 0.12)
     else if (e.type === 'block') tone(720, 520, 0.1, 0.16, 'square')
     else if (e.type === 'break') tone(1300, 160, 0.5, 0.3, 'sawtooth')

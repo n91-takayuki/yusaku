@@ -8,7 +8,7 @@ export const FLOOR = 440 // 屋根の幅の半分
 
 const BODY = { half: 30, height: 86 }
 const FULL_CHARGE = 60
-export const CUTIN = 80 // 奥義の前の演出の長さ
+export const CUTIN = 120 // 奥義の前の演出の長さ
 // 先行入力。奥義は、攻撃を受けている間に押しても出るように長めに受け付ける
 const KEYS = ['jump', 'attack', 'special', 'dodge', 'ult'] as const
 
@@ -24,7 +24,7 @@ export interface Input {
 }
 export const idle = (): Input => ({ x: 0, y: 0, jump: false, attack: false, special: false, shield: false, dodge: false, ult: false })
 
-export type State = 'free' | 'charge' | 'attack' | 'hurt' | 'shield' | 'dodge' | 'dizzy' | 'helpless' | 'gone'
+export type State = 'free' | 'charge' | 'attack' | 'hurt' | 'shield' | 'dodge' | 'dizzy' | 'held' | 'helpless' | 'gone'
 
 export interface Fighter {
   kind: KindName
@@ -63,20 +63,30 @@ export interface Platform {
   thin: boolean
 }
 
+export type ShotKind = 'arrow' | 'rain' | 'spear' | 'trap' | 'clone' | 'fire' | 'wall' | 'wave' | 'hammer'
+/** 飛び道具と設置物 */
 export interface Shot {
+  kind: ShotKind
   x: number
   y: number
   vx: number
   vy: number
   gravity: number
+  w: number // 当たりの幅と高さの半分
+  h: number
+  age: number // マイナスの間は、まだ出ていない
   life: number
   owner: number
+  move: Move
+  power: number
+  spent?: boolean // もう当たった（見た目だけ残る）
 }
 
 export type GameEvent =
   | { type: 'hit'; x: number; y: number; damage: number; speed: number; who: number }
   | { type: 'ult'; who: number }
-  | { type: 'block' | 'dodge' | 'land' | 'jump' | 'shot' | 'break'; x: number; y: number; who: number }
+  | { type: 'spawn'; kind: ShotKind; x: number; y: number; who: number }
+  | { type: 'counter' | 'armor' | 'grab' | 'slam' | 'finish' | 'block' | 'dodge' | 'land' | 'jump' | 'break'; x: number; y: number; who: number }
   | { type: 'swing'; move: MoveName; who: number }
   | { type: 'ko'; x: number; y: number; who: number }
   | { type: 'go' | 'sudden' | 'over' }
@@ -204,6 +214,63 @@ function evade(w: World, who: number, input: Input) {
   w.events.push({ type: 'dodge', x: f.x, y: f.y, who })
 }
 
+function release(w: World, who: number, m: Move) {
+  const f = w.fighters[who]
+  const foe = w.fighters[1 - who]
+  const put = (kind: ShotKind, dx: number, y: number, more: Partial<Shot>) => {
+    const s: Shot = { kind, x: f.x + dx * f.face, y, vx: 0, vy: 0, gravity: 0, w: 14, h: 10, age: 0, life: 60, owner: who, move: m, power: f.power, ...more }
+    w.shots.push(s)
+    if (s.age === 0) w.events.push({ type: 'spawn', kind, x: s.x, y: s.y, who })
+  }
+  const y = f.y - 54
+  // ためた矢ほど、速く、遠くへ、強く飛ぶ
+  const speed = 13 + (f.power - 1) * 18
+  switch (m.spawn) {
+    case 'arrow':
+      put('arrow', 44, y, { vx: speed * f.face, w: 24, life: 56 })
+      break
+    case 'arrowUp':
+      put('arrow', 8, y - 40, { vx: 1.2 * f.face, vy: -speed, w: 12, h: 24, life: 34 })
+      break
+    case 'arrowLow':
+      put('arrow', 36, y + 8, { vx: 12 * f.face, vy: 5.5, w: 20, h: 14, life: 40 })
+      break
+    case 'arrowDown':
+      put('arrow', 6, f.y - 10, { vx: 1.5 * f.face, vy: 14, w: 12, h: 22, life: 40 })
+      f.vy = Math.min(f.vy, -4) // 撃った反動で少し浮く
+      break
+    case 'fan':
+      for (const a of [-5, -1.6, 1.4]) put('arrow', 40, y, { vx: 12.5 * f.face, vy: a, gravity: 0.1, w: 20, life: 44 })
+      break
+    case 'clone':
+      f.safe = Math.max(f.safe, 12)
+      put('clone', 0, f.y - 45, { w: 34, h: 46, life: 95 })
+      break
+    case 'trap':
+      w.shots = w.shots.filter((s) => s.owner !== who || s.kind !== 'trap')
+      put('trap', 95, f.ground ? f.y - 12 : 0, { w: 40, h: 26, life: 330 })
+      break
+    case 'wall':
+      w.shots = w.shots.filter((s) => s.owner !== who || s.kind !== 'wall')
+      put('wall', 82, f.ground ? f.y - 58 : f.y - 45, { w: 26, h: 58, life: 130 })
+      break
+    case 'waves':
+      for (const d of [-1, 1]) put('wave', 40 * d, f.y - 28, { vx: 8 * d * f.face, w: 26, h: 30, life: 44 })
+      break
+    case 'hammer':
+      put('hammer', 0, -1100, { x: Math.max(-300, Math.min(300, foe.x)), vy: 0, w: 175, h: 90, age: -12, life: 90 })
+      break
+    case 'storm': {
+      const at = Math.max(-330, Math.min(330, foe.x))
+      for (let i = 0; i < 34; i++) {
+        const dx = (((i * 0.618) % 1) - 0.5) * 380
+        put('rain', 0, -640, { x: at + dx, vx: 1.5, vy: 24, w: 13, h: 34, age: -Math.round(i * 1.7) - 4, life: 34, move: { ...m, kb: 2.4, grow: 0, angle: 80 } })
+      }
+      put('spear', 0, -700, { x: at, vy: 30, w: 105, h: 90, age: -66, life: 30, move: { ...m, damage: 12 } })
+    }
+  }
+}
+
 function control(w: World, who: number, input: Input) {
   const f = w.fighters[who]
   const k = KINDS[f.kind]
@@ -284,10 +351,32 @@ function control(w: World, who: number, input: Input) {
           f.ground = null
           f.vy = -m.lift!
         }
-      } else if (f.move === 'steam' && f.t === m.start) {
-        f.cool = k.shot.cool
-        w.shots.push({ x: f.x + f.face * 52, y: f.y - 58, vx: f.face * k.shot.vx, vy: k.shot.vy, gravity: k.shot.gravity, life: k.shot.life, owner: who })
-        w.events.push({ type: 'shot', x: f.x, y: f.y, who })
+      }
+      if (m.spawn && f.t === m.start) release(w, who, m)
+      if (f.move === 'rush' && f.kind === 'guren' && live && f.ground && f.t % 4 === 0)
+        w.shots.push({ kind: 'fire', x: f.x - f.face * 30, y: f.y - 14, vx: 0, vy: 0, gravity: 0, w: 15, h: 18, age: 0, life: 70, owner: who, move: { ...m, damage: 1.5, kb: 2.5, grow: 0.5, angle: 80 }, power: 1 })
+      // 投げ：かついでから、たたきつける
+      if (f.move === 'throw') {
+        want = 0
+        const foe = w.fighters[1 - who]
+        if (foe.state === 'held') {
+          const up = Math.min(1, f.t / 12)
+          foe.x = f.x + f.face * 34 * (1 - up)
+          foe.y = f.y - 92 * up
+          foe.vx = foe.vy = 0
+          if (f.t >= m.start) {
+            set(foe, 'free')
+            strike(w, 1 - who, m, 1, f.face, foe.x, foe.y - 30)
+          }
+        }
+      }
+      // 急降下：足場のない所では落ちない
+      if (m.dive && f.t >= m.start + m.active && !f.ground && Math.abs(f.x) < FLOOR && f.y < 0 && f.t < 200) {
+        f.vx *= 0.6
+        want = null
+        f.vy = m.dive
+        f.hit = f.t === m.start + m.active ? false : f.hit
+        break
       }
       if (f.t >= m.start + m.active + m.end) set(f, f.move === 'rise' && !f.ground ? 'helpless' : 'free')
       break
@@ -297,6 +386,13 @@ function control(w: World, who: number, input: Input) {
       f.vx = f.vx * 0.983 + walk * 0.08
       if (f.t >= f.length) set(f, 'free')
       break
+    case 'held': {
+      // つかんだ側が攻撃を受けたら、抜け出せる
+      want = null
+      const holder = w.fighters[1 - who]
+      if (holder.state !== 'attack' || holder.move !== 'throw') set(f, 'free')
+      break
+    }
     case 'dizzy':
       if (f.t >= f.length) set(f, 'free')
       break
@@ -304,12 +400,13 @@ function control(w: World, who: number, input: Input) {
   if (want !== null) f.vx += (want - f.vx) * grip
 
   const hurt = f.state === 'hurt'
-  if (!f.ground) {
+  const diving = f.state === 'attack' && f.move === 'rise' && f.vy > 18
+  if (!f.ground && f.state !== 'held') {
     f.vy += hurt ? 0.45 : k.gravity
     const fast = f.state === 'free' && input.y > 0.75 && f.vy > 0
     const limit = fast ? k.fall * 1.5 : k.fall
     if (fast) f.vy += 1.2
-    if (!hurt && f.vy > limit) f.vy = limit
+    if (!hurt && !diving && f.vy > limit) f.vy = limit
   }
   // 板の上で下を入れ続けると、下へ降りる
   if (f.ground?.thin && f.state === 'free' && input.y > 0.75 && Math.abs(input.x) < 0.5) {
@@ -332,6 +429,7 @@ function control(w: World, who: number, input: Input) {
 
 function travel(w: World, who: number) {
   const f = w.fighters[who]
+  if (f.state === 'held') return
   const before = f.y
   if (f.ground) f.x += f.ground.vx
   f.x += f.vx
@@ -352,6 +450,12 @@ function travel(w: World, who: number) {
       f.vy *= -0.6 // 強くたたきつけられたら、はね返る
       w.events.push({ type: 'land', x: f.x, y: f.y, who })
       return
+    }
+    if (f.state === 'attack' && f.move === 'rise' && f.vy > 18) {
+      // 隕石落の着地
+      w.freeze = 5
+      w.events.push({ type: 'slam', x: f.x, y: f.y, who })
+      f.t = 900
     }
     f.vy = 0
     f.ground = p
@@ -376,6 +480,25 @@ function breakShield(w: World, who: number) {
 function strike(w: World, who: number, m: Move, power: number, dir: number, x: number, y: number) {
   const f = w.fighters[who]
   const damage = m.damage * power
+  if (f.state === 'attack') {
+    const own = move(f.kind, f.move)
+    const live = f.t < own.start + own.active
+    if (own.counter && live && f.t >= own.start && !m.grab && !m.free) {
+      // 陽炎：受け流して、相手のほうへ斬り返す
+      f.face = w.fighters[1 - who].x < f.x ? -1 : 1
+      attack(w, who, 'riposte')
+      f.safe = 16
+      w.freeze = 14
+      w.events.push({ type: 'counter', x: f.x, y: f.y - 50, who })
+      return
+    }
+    if (own.armor && live && damage < 9) {
+      f.damage = Math.min(999, f.damage + damage)
+      w.freeze = 3
+      w.events.push({ type: 'armor', x, y, who })
+      return
+    }
+  }
   if (f.state === 'shield') {
     f.shield -= damage * 1.4
     f.vx = dir * (3 + damage * 0.4)
@@ -387,7 +510,7 @@ function strike(w: World, who: number, m: Move, power: number, dir: number, x: n
   f.damage = Math.min(999, f.damage + damage)
   // 当てても、当てられてもたまる。奥義自体ではたまらない
   const from = w.fighters[1 - who]
-  if (m.damage < 20) from.gauge = Math.min(100, from.gauge + damage * 0.55)
+  if (!m.free) from.gauge = Math.min(100, from.gauge + damage * 0.55)
   f.gauge = Math.min(100, f.gauge + damage * 0.4)
   const speed = (launchSpeed(m.kb, m.grow, f.damage, power) * 2) / (1 + KINDS[f.kind].weight)
   let angle = (m.angle * Math.PI) / 180
@@ -399,6 +522,11 @@ function strike(w: World, who: number, m: Move, power: number, dir: number, x: n
   set(f, 'hurt', Math.round(8 + speed * 1.7))
   w.freeze = Math.min(14, Math.round(3 + speed * 0.4))
   w.events.push({ type: 'hit', x, y, damage, speed, who })
+  // 奥義のとどめは、長く止めて見せる
+  if (m.free && speed > 9) {
+    w.freeze = 24
+    w.events.push({ type: 'finish', x, y, who })
+  }
 }
 
 const overlap = (f: Fighter, x: number, y: number, width: number, height: number) =>
@@ -412,30 +540,90 @@ function collide(w: World) {
   w.fighters.forEach((f, who) => {
     if (f.state !== 'attack' || f.hit) return
     const m = move(f.kind, f.move)
-    if (m.shot || f.t < m.start || f.t >= m.start + m.active) return
+    const diving = !!m.dive && f.vy > 18
+    if (m.counter || f.t < m.start || (f.t >= m.start + m.active && !diving)) return
     const other = w.fighters[1 - who]
     const [bx, by, bw, bh] = m.box
     const x = f.face > 0 ? f.x + bx : f.x - bx - bw
-    if (!hittable(other) || !overlap(other, x, f.y + by, bw, bh)) return
-    f.hit = true
+    if (!bw || !hittable(other) || !overlap(other, x, f.y + by, bw, bh)) return
     const dir = m.both ? Math.sign(other.x - f.x) || f.face : f.face
     const { power } = f
+    if (m.grab) {
+      f.hit = true
+      if (other.state === 'held' || other.state === 'attack' && other.move === 'throw') return
+      hits.push(() => {
+        set(other, 'held')
+        other.ground = null
+        attack(w, who, 'throw')
+        w.events.push({ type: 'grab', x: other.x, y: other.y - 45, who })
+      })
+      return
+    }
+    if (m.multi) {
+      const k = f.t - m.start
+      if (k % m.multi) return
+      // 途中の当たりは引き寄せ、最後だけ飛ばす
+      if (k + m.multi < m.active) {
+        const link: Move = { ...m, kb: 2.6, grow: 0, angle: 78 }
+        hits.push(() => strike(w, 1 - who, link, power, dir, other.x, other.y - 48))
+        return
+      }
+    }
+    f.hit = true
     hits.push(() => strike(w, 1 - who, m, power, dir, (f.x + other.x) / 2 + dir * 14, other.y - 48))
   })
+
+  const walls = w.shots.filter((s) => s.kind === 'wall' && s.age > 4)
   w.shots = w.shots.filter((s) => {
+    if (++s.age < 0) return true
+    if (s.age === 0) w.events.push({ type: 'spawn', kind: s.kind, x: s.x, y: s.y, who: s.owner })
+    const target = 1 - s.owner
+    const other = w.fighters[target]
     s.x += s.vx
     s.y += s.vy
-    s.vx *= 0.985
     s.vy += s.gravity
-    s.life--
-    const other = w.fighters[1 - s.owner]
-    if (hittable(other) && overlap(other, s.x - 20, s.y - 20, 40, 40)) {
-      hits.push(() => strike(w, 1 - s.owner, move(w.fighters[s.owner].kind, 'steam'), 1, Math.sign(s.vx), s.x, s.y))
+    if (s.kind === 'hammer' && !s.spent) {
+      // 影が出てから、空の大槌が落ちる
+      if (s.age > 26) s.vy = 62
+      if (s.y >= -90) {
+        s.y = -90
+        s.vy = 0
+        s.spent = true
+        w.freeze = 10
+        w.events.push({ type: 'slam', x: s.x, y: 0, who: s.owner })
+        // 真下は大ダメージ、屋根の上にいれば衝撃が届く
+        if (hittable(other)) {
+          const under = Math.abs(other.x - s.x) < s.w + 30 && other.y > -230
+          if (under) hits.push(() => strike(w, target, s.move, 1, Math.sign(other.x - s.x) || 1, other.x, other.y - 40))
+          else if (other.ground && !other.ground.thin) hits.push(() => strike(w, target, { ...s.move, damage: 13, kb: 7, grow: 5 }, 1, Math.sign(other.x - s.x), other.x, other.y - 30))
+        }
+      }
+      return true
+    }
+    if (s.spent) return s.age < s.life
+    if (s.kind === 'trap' && s.age > 18 && other.state !== 'gone' && Math.abs(other.x - s.x) < 150 && Math.abs(other.y - s.y) < 90)
+      other.x += Math.sign(s.x - other.x) * Math.min(1.9, Math.abs(s.x - other.x)) // 渦に引き込む
+    if (s.kind === 'wave' && Math.abs(s.x) > FLOOR && s.y > -60) return false
+    // 岩壁は、相手の飛び道具を止める
+    if ((s.kind === 'arrow' || s.kind === 'wave') && walls.some((p) => p.owner !== s.owner && Math.abs(p.x - s.x) < p.w + s.w && Math.abs(p.y - s.y) < p.h + s.h)) {
+      w.events.push({ type: 'block', x: s.x, y: s.y, who: target })
       return false
     }
-    // 重い石は、屋根に落ちたら消える
-    if (s.gravity && s.y > -12 && Math.abs(s.x) < FLOOR) return false
-    return s.life > 0
+    const ready = s.kind === 'trap' ? s.age > 18 : s.kind === 'wall' ? s.age < 9 : s.kind === 'clone' ? s.age > 9 : true
+    if (ready && hittable(other) && other.state !== 'held' && overlap(other, s.x - s.w, s.y - s.h, s.w * 2, s.h * 2)) {
+      const away = Math.sign(other.x - s.x) || 1
+      const dir = s.kind === 'arrow' && Math.abs(s.vx) > 3 ? Math.sign(s.vx) : s.kind === 'wave' ? Math.sign(s.vx) : away
+      hits.push(() => strike(w, target, s.move, s.power, dir, other.x, other.y - 48))
+      if (s.kind !== 'wall' && s.kind !== 'spear') return false
+      s.spent = true
+    }
+    // 矢は、屋根に刺さって消える
+    if ((s.kind === 'arrow' || s.kind === 'rain') && s.vy > 0 && s.y > 0 && Math.abs(s.x) < FLOOR) return false
+    if (s.kind === 'spear' && s.y > -60 && Math.abs(s.x) < FLOOR) {
+      s.y = -60
+      s.vy = 0
+    }
+    return s.age < s.life
   })
   for (const apply of hits) apply()
 }

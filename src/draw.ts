@@ -1,9 +1,10 @@
-import type { Fighter, GameEvent, World } from './sim'
+import type { Fighter, GameEvent, Shot, World } from './sim'
 import { BLAST, CUTIN } from './sim'
-import { drawWarrior, INK, skinOf, swing, type Pose } from './warriors'
+import { drawWarrior, INK, skinOf, swing, WEAPONS, type Pose } from './warriors'
 import { KINDS, move, type KindName } from './kinds'
 
 const TAU = Math.PI * 2
+const i2 = (n: number) => n % 2 === 0
 const TAGS = ['きみ', 'CPU']
 const MINCHO = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", serif'
 type Ctx = CanvasRenderingContext2D
@@ -49,6 +50,10 @@ export class View {
   private puffs: Puff[] = []
   private calls: Call[] = []
   private shake = 0
+  private white = 0 // 画面全体の光
+  private calm = matchMedia('(prefers-reduced-motion: reduce)') // 強い光とゆれを弱める設定
+  private mark = { text: '', life: 0, color: '#fff' } // とどめの一文字
+  private dark = 0 // 奥義の間の暗さ
   private flash = [0, 0]
   private frame = 0
   private kinds: [KindName, KindName] = ['guren', 'guren']
@@ -72,7 +77,7 @@ export class View {
   reset() {
     this.puffs = []
     this.calls = []
-    this.shake = 0
+    this.shake = this.white = this.dark = this.mark.life = 0
   }
 
   private burst(x: number, y: number, count: number, speed: number, color: string, kind: Puff['kind'], r = 9) {
@@ -87,6 +92,31 @@ export class View {
   /** ルール側で起きたことを、演出にする */
   react(events: GameEvent[], w: World) {
     for (const e of events) {
+      if (e.type === 'counter') {
+        this.calls.push({ x: e.x, y: e.y - 110, text: '返し斬り', color: '#ffb52e', life: 50 })
+        this.puffs.push({ x: e.x, y: e.y, vx: 0, vy: 0, r: 130, life: 16, max: 16, color: '#fff', kind: 'ring' })
+        this.white = 0.35
+      } else if (e.type === 'armor') this.burst(e.x, e.y, 5, 6, '#ffd23f', 'spark', 6)
+      else if (e.type === 'grab') this.puffs.push({ x: e.x, y: e.y, vx: 0, vy: 0, r: 90, life: 12, max: 12, color: '#ffd23f', kind: 'ring' })
+      else if (e.type === 'slam') {
+        this.shake = 34
+        this.white = Math.max(this.white, 0.3)
+        for (let i = 0; i < 26; i++) {
+          const dx = (Math.random() - 0.5) * 320
+          this.puffs.push({ x: e.x + dx, y: e.y, vx: dx / 16, vy: -6 - Math.random() * 15, r: 9 + Math.random() * 14, life: 40, max: 40, color: i % 3 ? '#8d93a8' : '#ffd23f', kind: i % 3 ? 'puff' : 'spark' })
+        }
+      } else if (e.type === 'finish') {
+        const by = 1 - e.who
+        this.mark = { text: { guren: '焦', gougan: '砕', shigure: '閃' }[this.kinds[by]], life: 36, color: skinOf(this.kinds, by).glow }
+        this.white = 0.95
+        this.shake = 44
+        for (const r of [120, 220, 340]) this.puffs.push({ x: e.x, y: e.y, vx: 0, vy: 0, r, life: 26, max: 26, color: '#fff', kind: 'ring' })
+        this.burst(e.x, e.y, 46, 24, skinOf(this.kinds, by).glow, 'spark', 17)
+      } else if (e.type === 'spawn' && e.kind === 'spear') this.white = 0.25
+      else if (e.type === 'ult') {
+        this.white = 1
+        this.shake = 40
+      }
       if (e.type === 'swing' && e.move in KINDS.guren.specials && e.move !== 'ult') {
         // わざの前ぶれ：名前と、力をためる輪
         const f = w.fighters[e.who]
@@ -125,7 +155,9 @@ export class View {
     this.kinds = [w.fighters[0].kind, w.fighters[1].kind]
     this.follow(w, title)
     this.sky()
+    this.gloom(w)
     c.save()
+    if (this.calm.matches) this.shake = Math.min(this.shake, 4)
     if (this.shake > 0.5) {
       c.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake)
       this.shake *= 0.86
@@ -135,11 +167,14 @@ export class View {
     c.translate(-this.cam.x, -this.cam.y)
     this.roof(w)
     this.board(w)
-    for (const s of w.shots) this.shot(this.kinds[s.owner], s.x, s.y)
+    for (const s of w.shots) if (s.kind === 'wall' || s.kind === 'trap' || s.kind === 'clone') this.shot(s)
     w.fighters.forEach((f, i) => this.fighter(w, f, i, !title))
+    for (const s of w.shots) if (s.kind !== 'wall' && s.kind !== 'trap' && s.kind !== 'clone') this.shot(s)
+    w.fighters.forEach((f) => f.kind === 'guren' && f.state === 'attack' && f.move === 'ult' && !w.cutin && this.dragon(f))
     this.particles(still)
     this.callouts(still)
     c.restore()
+    this.screenEffects(w, still)
     if (w.cutin) this.cutin(w)
     if (!title) w.fighters.forEach((f, i) => this.arrow(f, i))
   }
@@ -282,31 +317,235 @@ export class View {
     shape(c, '#c98a55', () => c.roundRect(p.x - p.half, p.y - 1, p.half * 2, 17, 7), 5)
   }
 
-  private shot(kind: KindName, x: number, y: number) {
+  private shot(s: Shot) {
+    if (s.age < 0) return
     const { c } = this
-    if (kind === 'gougan') {
-      c.save()
-      c.translate(x, y)
-      c.rotate(this.frame / 7)
-      shape(c, '#9a9db0', () => {
-        for (const [px, py] of [[-20, -6], [-8, -19], [13, -16], [21, 3], [9, 19], [-13, 16]]) c.lineTo(px, py)
+    const skin = skinOf(this.kinds, s.owner)
+    const puff = (vx: number, vy: number, r: number, color: string, kind: Puff['kind'], dx = 0, dy = 0) =>
+      this.puffs.push({ x: s.x + dx, y: s.y + dy, vx, vy, r, life: 18, max: 18, color, kind })
+    const spread = () => Math.random() - 0.5
+    c.save()
+    c.translate(s.x, s.y)
+    if (s.kind === 'arrow' || s.kind === 'rain') {
+      const big = s.kind === 'rain' ? 1.5 : 0.85 + (s.power - 1) * 1.6
+      c.rotate(Math.atan2(s.vy, s.vx))
+      c.scale(big, big)
+      c.globalAlpha = 0.45
+      shape(c, skin.glow, () => {
+        c.moveTo(30, 0)
+        c.lineTo(-30, -9)
+        c.lineTo(-78, 0)
+        c.lineTo(-30, 9)
         c.closePath()
-      }, 4)
-      c.restore()
-      return
-    }
-    if (kind === 'shigure') {
-      for (const [dx, dy] of [[0, -11], [14, 2], [-6, 13]]) shape(c, '#8feaff', () => oval(c, x + dx, y + dy, 24, 5), 3)
-      return
-    }
-    // 焔弾
-    for (const [size, color] of [[1.5, '#ff5a1f'], [1.05, '#ffc23d'], [0.55, '#fff6d8']] as const) {
-      const wave = Math.sin(this.frame / 2) * 2
-      shape(c, color, () => {
-        c.arc(x, y, 14 * size + wave, 0, TAU)
       }, 0)
+      c.globalAlpha = 1
+      shape(c, '#f2fbff', () => {
+        for (const [x, y] of [[-30, -2.5], [16, -2.5], [16, -9], [36, 0], [16, 9], [16, 2.5], [-30, 2.5]]) c.lineTo(x, y)
+        c.closePath()
+      }, 2.5)
+    } else if (s.kind === 'spear') {
+      // 五月雨千閃のとどめ。天から落ちる大きな水の矢
+      const fade = s.spent ? Math.max(0, 1 - s.age / s.life) : 1
+      c.globalAlpha = fade
+      for (const [w, col] of [[105, skin.main], [70, skin.glow], [32, '#fff']] as const) shape(c, col, () => c.rect(-w * fade, -1300, w * 2 * fade, 1360), 0)
+      shape(c, '#fff', () => {
+        for (const [x, y] of [[0, 90], [100, -70], [32, -44], [-32, -44], [-100, -70]]) c.lineTo(x, y)
+        c.closePath()
+      }, 6)
+      for (let i = 0; i < 3; i++) puff(spread() * 18, -5 - Math.random() * 9, 15, i % 2 ? '#fff' : skin.glow, 'spark', spread() * 160, 50)
+    } else if (s.kind === 'hammer') {
+      const near = Math.min(1, Math.max(0, s.age / 26))
+      if (!s.spent) {
+        // 落ちる場所の影
+        c.save()
+        c.translate(0, -s.y)
+        c.globalAlpha = 0.25 + near * 0.4
+        shape(c, '#ff3b2e', () => oval(c, 0, 2, s.w * (0.4 + near * 0.6), 15), 0)
+        c.restore()
+      }
+      c.globalAlpha = s.spent ? Math.max(0, Math.min(1, (s.life - s.age) / 20)) : 1
+      if (s.spent) c.translate(Math.random() * 4, 0)
+      c.rotate(Math.PI / 2)
+      c.translate(-360, 0)
+      c.scale(5.2, 5.2)
+      WEAPONS.gougan(c, skin, 1, this.frame)
+    } else if (s.kind === 'wall') {
+      const up = Math.min(1, s.age / 7)
+      const down = Math.min(1, (s.life - s.age) / 10)
+      c.translate(0, s.h)
+      c.scale(1, up * down)
+      shape(c, skin.dark, () => {
+        for (const [x, y] of [[-34, 0], [-28, -70], [-12, -100], [8, -122], [26, -88], [34, 0]]) c.lineTo(x, y)
+        c.closePath()
+      })
+      shape(c, skin.main, () => {
+        for (const [x, y] of [[-20, 0], [-14, -68], [6, -108], [12, -50], [6, 0]]) c.lineTo(x, y)
+        c.closePath()
+      }, 3)
+    } else if (s.kind === 'wave') {
+      shape(c, skin.main, () => {
+        const d = Math.sign(s.vx)
+        const k = 1 + Math.sin(s.age) * 0.15
+        for (const [x, y] of [[-34, 28], [-14, -16 * k], [2, 2], [18, -44 * k], [36, 28]]) c.lineTo(x * d, y)
+        c.closePath()
+      })
+      puff(-s.vx * 0.3, -5, 11, '#b9a48c', 'puff', spread() * 30, 20)
+    } else if (s.kind === 'fire') {
+      if (s.age % 4 === 0) puff(spread(), -2, 17, s.age % 8 ? '#ff5a1f' : '#ffc23d', 'flame', spread() * 20, 4)
+    } else if (s.kind === 'trap') {
+      const k = Math.min(1, s.age / 18) * Math.min(1, (s.life - s.age) / 20)
+      c.translate(0, 8)
+      c.scale(k, k * 0.3)
+      c.lineCap = 'round'
+      for (const [r, w, col] of [[74, 12, skin.main], [52, 11, skin.glow], [28, 10, '#fff']] as const) {
+        c.lineWidth = w
+        c.strokeStyle = col
+        c.beginPath()
+        c.arc(0, 0, r, this.frame / 7 + r, this.frame / 7 + r + 4.6)
+        c.stroke()
+      }
+    } else if (s.kind === 'clone') {
+      c.globalAlpha = 0.5 * Math.min(1, (s.life - s.age) / 15)
+      c.translate(0, 45)
+      c.scale(s.move.dash && s.owner === 0 ? 1 : -1, 1)
+      const g = skin.glow
+      drawWarrior(c, 'shigure', { main: g, dark: skin.main, light: '#fff', cloth: g, gold: '#fff', glow: '#fff' }, { time: this.frame })
     }
-    if (this.frame % 2 === 0) this.puffs.push({ x, y, vx: 0, vy: -1, r: 13, life: 14, max: 14, color: '#ff7a1f', kind: 'flame' })
+    c.restore()
+  }
+
+  /** 業火天焦：焔の竜 */
+  private dragon(f: Fighter) {
+    const m = move(f.kind, 'ult')
+    const p = (f.t - m.start) / m.active
+    if (p < 0 || p > 1.25) return
+    const { c } = this
+    const at = (u: number) => [30 + u * 640, -105 - Math.sin(u * 8.5) * 82 - u * 30]
+    c.save()
+    c.translate(f.x, f.y)
+    c.scale(f.face, 1)
+    c.globalAlpha = Math.min(1, (1.25 - p) * 5)
+    const lead = p * 1.35
+    const bones: number[][] = []
+    for (let i = 30; i >= 0; i--) {
+      const u = lead - i * 0.024
+      if (u > 0) bones.push([...at(u), 13 + (30 - i) * 1.35, i])
+    }
+    for (const [grow, color] of [[15, '#d92c12'], [4, '#ff7a1f'], [-9, '#ffd23f']] as const)
+      for (const [x, y, r, i] of bones) {
+        c.fillStyle = color
+        c.beginPath()
+        c.arc(x, y, Math.max(2, r + grow + Math.sin(this.frame / 2 + i) * 3), 0, TAU)
+        // 背びれの炎
+        if (grow > 10 && i % 3 === 0) {
+          c.moveTo(x - 20, y - r)
+          c.lineTo(x - 34, y - r - 46 - Math.sin(this.frame / 2 + i) * 8)
+          c.lineTo(x + 16, y - r)
+        }
+        c.fill()
+      }
+    if (bones.length) {
+      const [x, y] = bones[bones.length - 1]
+      const [bx, by] = at(lead - 0.03)
+      c.translate(x, y)
+      c.rotate(Math.atan2(y - by, x - bx) * 0.7)
+      const poly = (color: string, pts: number[][], width = 5) => shape(c, color, () => {
+        for (const [px, py] of pts) c.lineTo(px, py)
+        c.closePath()
+      }, width)
+      const jaw = 12 + Math.sin(this.frame / 3) * 9
+      for (const d of [0, 20]) poly('#ffd23f', [[-34 + d, -38], [-112 + d, -96], [-14 + d, -52]])
+      poly('#b81f10', [[-30, 10], [40, 24 + jaw], [104, 30 + jaw], [48, 50 + jaw], [-22, 44]])
+      poly('#ff5a1f', [[-52, -44], [6, -62], [58, -34], [122, -26], [128, -4], [66, 10], [-20, 18], [-58, 6]])
+      for (const px of [52, 78, 104]) poly('#fff', [[px, 4], [px + 16, 0], [px + 9, 24]], 2.5)
+      poly('#fff6b0', [[8, -34], [44, -25], [22, -16]], 4)
+      for (const d of [-1, 1]) {
+        c.beginPath()
+        c.moveTo(116, -14)
+        c.quadraticCurveTo(70, -60 * d, -40, -50 * d + Math.sin(this.frame / 4) * 16)
+        c.lineWidth = 6
+        c.strokeStyle = '#ffd23f'
+        c.stroke()
+      }
+    }
+    c.restore()
+  }
+
+  /** 奥義が続く間は空を暗くし、技ごとの色に染める */
+  private gloom(w: World) {
+    const who = w.fighters.findIndex((f, i) => (f.state === 'attack' && f.move === 'ult') || w.shots.some((s) => s.owner === i && (s.kind === 'hammer' || s.kind === 'spear' || s.kind === 'rain')))
+    this.dark += ((who >= 0 ? 1 : 0) - this.dark) * 0.16
+    if (this.dark < 0.02) return
+    const { c, w: width, h } = this
+    c.save()
+    c.globalAlpha = this.dark * 0.86
+    c.fillStyle = '#0a0512'
+    c.fillRect(0, 0, width, h)
+    if (who >= 0) {
+      const f = w.fighters[who]
+      const skin = skinOf(this.kinds, who)
+      const cx = (f.kind === 'guren' ? f.x + f.face * 250 : w.fighters[1 - who].x) - this.cam.x
+      c.translate(width / 2 + cx * this.cam.zoom, h * 0.4)
+      // 中心から広がる光のすじ
+      c.fillStyle = skin.main
+      for (let i = 0; i < 18; i++) {
+        const a = (i / 18) * TAU + this.frame / 90
+        c.globalAlpha = this.dark * (0.25 + 0.2 * Math.sin(this.frame / 5 + i * 2))
+        c.beginPath()
+        c.moveTo(0, 0)
+        c.arc(0, 0, width, a, a + 0.15)
+        c.fill()
+      }
+      if (f.kind === 'shigure') {
+        // 雨矢を呼ぶ水の輪
+        c.globalAlpha = this.dark
+        c.scale(1, 0.24)
+        c.translate(0, -h * 1.1)
+        c.strokeStyle = skin.glow
+        for (const r of [0.13, 0.2, 0.25]) {
+          c.lineWidth = 9
+          c.setLineDash([r * width * 0.7, 16])
+          c.lineDashOffset = this.frame * (r > 0.15 ? 5 : -5)
+          c.beginPath()
+          c.arc(0, 0, r * width, 0, TAU)
+          c.stroke()
+        }
+      }
+    }
+    c.restore()
+  }
+
+  /** 光、とどめの一文字、映画のような黒帯 */
+  private screenEffects(w: World, still: boolean) {
+    const { c, w: width, h } = this
+    c.save()
+    if (this.dark > 0.05 && !w.cutin) {
+      c.fillStyle = '#000'
+      const bar = h * 0.055 * this.dark
+      c.fillRect(0, h - bar, width, bar)
+    }
+    if (this.mark.life > 0) {
+      const k = this.mark.life / 36
+      const size = Math.min(width, h) * (0.72 + k * 0.25)
+      c.globalAlpha = Math.min(1, k * 2.2) * 0.92
+      c.textAlign = 'center'
+      c.textBaseline = 'middle'
+      c.lineJoin = 'round'
+      c.font = `800 ${size}px ${MINCHO}`
+      c.lineWidth = size * 0.07
+      c.strokeStyle = INK
+      c.strokeText(this.mark.text, width / 2, h * 0.46)
+      c.fillStyle = this.mark.color
+      c.fillText(this.mark.text, width / 2, h * 0.46)
+      if (!still) this.mark.life--
+    }
+    if (this.white > 0.02) {
+      c.globalAlpha = this.white * (this.calm.matches ? 0.2 : 0.8)
+      c.fillStyle = '#fff'
+      c.fillRect(0, 0, width, h)
+      this.white *= 0.8
+    }
+    c.restore()
   }
 
   private fighter(w: World, f: Fighter, i: number, tag: boolean) {
@@ -324,7 +563,7 @@ export class View {
     if (live && f.move === 'rise' && this.frame % 2 === 0) this.puffs.push({ x: f.x, y: f.y, vx: 0, vy: 2, r: 19, life: 20, max: 20, color: f.kind === 'gougan' ? '#c9b8a6' : f.kind === 'shigure' ? '#8feaff' : '#ff8a2a', kind: 'puff' })
 
     const { glow } = skin
-    const pose: Pose = { time: this.frame + i * 40, run: running ? f.x / 15 : 0, air: !f.ground, rise: f.vy < 0, hurt: f.state === 'hurt' || f.state === 'dizzy' }
+    const pose: Pose = { time: this.frame + i * 40, run: running ? f.x / 15 : 0, air: !f.ground, rise: f.vy < 0, hurt: f.state === 'hurt' || f.state === 'dizzy' || f.state === 'held' }
     let trail: number | null = null
     if (attacking) {
       const s = swing(f.kind, f.move, f.t, m.start, m.active, m.end)
@@ -333,11 +572,14 @@ export class View {
       pose.crouch = f.ground ? (live ? 7 : 4) : 0
       pose.power = f.move === 'ult' ? 1 : live || f.t < m.start ? 0.6 : 0
       trail = s.trail
-      if (f.move === 'rush') pose.tilt = live ? (f.kind === 'gougan' ? this.frame * 0.45 : 0.3) : 0
+      if (f.move === 'rush') pose.tilt = live ? (f.kind === 'shigure' ? -0.25 : 0.3) : 0
+      if (f.move === 'riposte' && live) pose.tilt = 0.25
+      if (f.move === 'throw' && f.t < m.start) pose.crouch = 0
+      if (f.kind === 'guren' && f.move === 'burst' && live) pose.tilt = (f.t - m.start) * 0.62
       if (live && f.move === 'air' && f.kind === 'gougan') pose.tilt = 0.2
     } else if (f.state === 'charge') {
       const k = Math.min(1, f.t / 60)
-      pose.weapon = f.move === 'up' ? 50 : f.move === 'down' ? -20 : -165
+      pose.weapon = f.kind === 'shigure' ? (f.move === 'up' ? -86 : f.move === 'down' ? -20 : 0) : f.move === 'up' ? 50 : f.move === 'down' ? -20 : -165
       pose.crouch = 8
       pose.power = 0.3 + k * 0.7
       if (f.t > 8) {
@@ -355,7 +597,7 @@ export class View {
     if (f.state === 'helpless') Object.assign(pose, { tilt: Math.sin(this.frame / 10) * 0.2, weapon: 100 })
 
     // 残像：回避、突進、奥義
-    if (f.state === 'dodge' || (live && (f.move === 'rush' || f.move === 'ult')))
+    if (f.state === 'dodge' || (live && (f.move === 'rush' || f.move === 'riposte')))
       for (const k of [3, 2, 1]) {
         c.save()
         c.globalAlpha = 0.13 * (4 - k)
@@ -413,7 +655,7 @@ export class View {
   /** 武器の先が通ったあとの軌跡 */
   private slash(f: Fighter, from: number, to: number, glow: string) {
     const { c } = this
-    const far = f.kind === 'shigure' ? 128 : f.kind === 'gougan' ? 100 : 112
+    const far = f.kind === 'shigure' ? 74 : f.kind === 'gougan' ? 100 : 112
     const [a, b] = [from, to].map((d) => (d * Math.PI) / 180)
     const back = b < a
     c.save()
@@ -432,7 +674,7 @@ export class View {
   }
 
   /** 技ごとの追加の演出。向きに合わせて反転した座標で描く */
-  private effect(f: Fighter, [x, , width, height]: readonly number[], glow: string) {
+  private effect(f: Fighter, [, , width]: readonly number[], glow: string) {
     const { c } = this
     const at = (dx: number) => f.x + dx * f.face
     const puff = (dx: number, dy: number, vx: number, vy: number, r: number, color: string, kind: Puff['kind'], life = 20) =>
@@ -440,33 +682,41 @@ export class View {
     const element = f.kind === 'guren' ? '#ff7a1f' : f.kind === 'gougan' ? '#b9a48c' : glow
     const random = () => Math.random() - 0.5
     if (f.move === 'ult') {
-      if (f.kind === 'guren')
-        for (let i = 0; i < 4; i++) puff(20 + Math.random() * 270, -Math.random() * 20, random() * 2, -7 - Math.random() * 7, 26, i % 2 ? '#ff5a1f' : '#ffc23d', 'flame', 26)
-      else if (f.kind === 'gougan')
-        for (let i = 0; i < 4; i++) {
-          const dx = random() * 520
-          puff(dx, 0, dx / 90, -7 - Math.random() * 9, 13, i % 2 ? '#8d93a8' : '#ffd23f', i % 2 ? 'puff' : 'spark', 26)
-        }
-      else {
-        c.strokeStyle = '#fff'
-        c.lineCap = 'round'
-        for (let i = 0; i < 6; i++) {
-          c.lineWidth = 3 + Math.random() * 5
-          c.strokeStyle = i % 2 ? glow : '#fff'
-          const y = -10 - Math.random() * 100
-          c.beginPath()
-          c.moveTo(-200 + random() * 90, y)
-          c.lineTo(110 + random() * 60, y + random() * 50)
-          c.stroke()
-        }
-      }
+      if (f.kind === 'guren') for (let i = 0; i < 5; i++) puff(Math.random() * 600, -Math.random() * 20, random() * 3, -8 - Math.random() * 10, 30, i % 2 ? '#ff5a1f' : '#ffc23d', 'flame', 28)
+      else if (f.kind === 'gougan') puff(random() * 160, 0, 0, -6 - Math.random() * 8, 11, i2(this.frame) ? '#8d93a8' : '#ffd23f', 'spark', 26)
+      else puff(random() * 90, -40, random() * 2, -14, 9, glow, 'spark', 22)
       return
     }
-    if (f.move === 'rush') puff(-30, -20 - Math.random() * 60, -3, random(), 14, element, f.kind === 'guren' ? 'flame' : 'puff')
-    else if (f.move === 'burst') {
-      const wide = height < 80
-      for (let i = 0; i < 3; i++) puff(x + Math.random() * width, wide ? 0 : -Math.random() * 100, random() * 4, wide ? -6 : random() * 4, 14, element, f.kind === 'guren' ? 'flame' : 'spark')
-    } else if (f.move === 'side' && f.power > 1.2) puff(60 + Math.random() * 50, -30 - Math.random() * 50, 3, random() * 3, 12, element, 'spark')
+    if (f.move === 'steam' && f.kind === 'guren') {
+      // 陽炎：ゆらめく構え
+      c.save()
+      c.strokeStyle = glow
+      c.lineCap = 'round'
+      for (const r of [54, 68]) {
+        c.globalAlpha = 0.7
+        c.lineWidth = 5
+        c.beginPath()
+        c.arc(12, -52, r + Math.sin(this.frame / 2) * 3, -1.3, 1.3)
+        c.stroke()
+      }
+      c.restore()
+      puff(random() * 60, -10, 0, -3, 13, element, 'flame')
+    } else if (f.move === 'burst' && f.kind === 'guren') {
+      // 焔車：自分ごと回る炎の輪
+      c.save()
+      c.lineCap = 'round'
+      for (const [r, col, wide] of [[92, '#ff5a1f', 20], [84, '#ffd23f', 9]] as const) {
+        c.strokeStyle = col
+        c.lineWidth = wide
+        c.beginPath()
+        c.arc(0, -54, r, this.frame * 0.62, this.frame * 0.62 + 4.7)
+        c.stroke()
+      }
+      c.restore()
+      puff(random() * 180, -20 - Math.random() * 80, random() * 6, -4, 16, element, 'flame')
+    } else if (f.move === 'rise') puff(random() * 50, -10, 0, 3, 16, element, f.kind === 'guren' ? 'flame' : 'spark')
+    else if (f.move === 'riposte' || (f.move === 'rush' && f.kind === 'guren')) puff(-30, -20 - Math.random() * 60, -3, random(), 16, element, 'flame')
+    else if (f.move === 'side' && f.power > 1.2 && width) puff(60 + Math.random() * 50, -30 - Math.random() * 50, 3, random() * 3, 12, element, 'spark')
   }
 
   private callouts(still: boolean) {
@@ -490,74 +740,113 @@ export class View {
     c.globalAlpha = 1
   }
 
-  /** 奥義の前の演出。画面を暗くして、帯の中に大きく出す */
+  /** 奥義の前の演出。①画面いっぱいの「奥義」 ②キャラと技の名 ③せりふの字幕 */
   private cutin(w: World) {
     const { c, w: width, h } = this
     const { who, t } = w.cutin!
     const f = w.fighters[who]
     const skin = skinOf(this.kinds, who)
     const k = KINDS[f.kind]
-    const enter = 1 - (1 - Math.min(1, t / 12)) ** 3
-    const leave = Math.max(0, (t - CUTIN + 10) / 10)
-    const dir = who ? -1 : 1
-    const size = Math.min(h * 0.42, width * 0.42)
     c.save()
-    c.fillStyle = `rgba(12, 6, 20, ${0.72 * enter * (1 - leave)})`
+    c.textAlign = 'center'
+    c.lineJoin = 'round'
+    c.fillStyle = '#0a0512'
+    c.globalAlpha = 0.9
     c.fillRect(0, 0, width, h)
-    c.translate(width / 2, h / 2)
-    c.rotate(-0.07 * dir)
-    const open = (size / 2) * enter * (1 - leave)
-    c.beginPath()
-    c.rect(-width, -open, width * 2, open * 2)
-    c.fillStyle = skin.dark
-    c.fill()
-    c.save()
-    c.clip()
-    // 集中線
-    for (let i = 0; i < 26; i++) {
-      const y = ((i * 0.618) % 1 - 0.5) * size
-      const x = ((i * 397 + t * (46 + (i % 5) * 14)) % (width * 1.6)) - width * 0.8
-      c.fillStyle = i % 3 ? skin.main : skin.light
-      c.globalAlpha = 0.65
-      c.fillRect(-x * dir, y, 260, 3 + (i % 4) * 3)
-    }
     c.globalAlpha = 1
-    c.save()
-    c.translate(dir * (-width * (0.27 + (1 - enter) * 0.6) + t * 0.5), size * 0.62)
-    c.scale((size / 105) * dir, size / 105)
-    drawWarrior(c, f.kind, skin, { time: t, crouch: 6, weapon: -62, power: 1 })
-    c.restore()
-    c.restore()
-    c.fillStyle = skin.gold
-    c.fillRect(-width, -open - 5, width * 2, 6)
-    c.fillRect(-width, open - 1, width * 2, 6)
-    // 奥義の名
-    if (t > 10 && !leave) {
-      const pop = 1 + Math.max(0, 1 - (t - 10) / 9) * 1.2
-      const letters = Math.min(size * 0.42, (width * 0.56) / k.specials.ult.length)
-      c.translate(dir * width * 0.17, 0)
-      c.scale(pop, pop)
-      c.textAlign = 'center'
-      c.lineJoin = 'round'
+    const text = (str: string, x: number, y: number, size: number, color: string, edge = 0.16) => {
+      c.font = `800 ${size}px ${MINCHO}`
+      c.lineWidth = size * edge
       c.strokeStyle = INK
-      c.font = `800 ${letters}px ${MINCHO}`
-      c.lineWidth = letters * 0.2
-      c.strokeText(k.specials.ult, 0, letters * 0.42)
-      c.fillStyle = '#fff'
-      c.fillText(k.specials.ult, 0, letters * 0.42)
-      c.font = `800 ${letters * 0.26}px ${MINCHO}`
-      c.lineWidth = letters * 0.09
-      const small = `奥義　${k.ultYomi}`
-      c.strokeText(small, 0, -letters * 0.66)
-      c.fillStyle = skin.glow
-      c.fillText(small, 0, -letters * 0.66)
+      c.strokeText(str, x, y)
+      c.fillStyle = color
+      c.fillText(str, x, y)
     }
-    if (t < 5) {
-      c.setTransform(1, 0, 0, 1, 0, 0)
-      c.fillStyle = `rgba(255,255,255,${0.7 - t * 0.14})`
-      c.fillRect(0, 0, this.canvas.width, this.canvas.height)
+    // 中心から飛び出す線
+    c.save()
+    c.translate(width / 2, h / 2)
+    for (let i = 0; i < 40; i++) {
+      const a = i * 2.399 + Math.floor(t / 2) * 0.7
+      const from = Math.min(width, h) * (t < 34 ? 0.3 : 0.46)
+      c.fillStyle = i % 3 ? skin.main : skin.glow
+      c.beginPath()
+      c.moveTo(Math.cos(a) * from, Math.sin(a) * from)
+      c.arc(0, 0, width, a, a + 0.035)
+      c.fill()
     }
     c.restore()
+
+    if (t < 34) {
+      // 使った瞬間。打ちつけるように現れ、そのあと少しずつ迫る
+      const size = Math.min(width * 0.46, h * 0.72)
+      const slam = 1 + Math.max(0, 1 - t / 6) * 1.6 + t * 0.003
+      const jolt = Math.max(0, 14 - t) * 1.8
+      c.translate(width / 2 + (Math.random() - 0.5) * jolt, h / 2 + (Math.random() - 0.5) * jolt)
+      c.rotate(-0.05)
+      c.scale(slam, slam)
+      text('奥義', 0, size * 0.36, size, t % 6 < 2 && t < 14 ? '#fff' : skin.glow, 0.1)
+    } else {
+      const u = t - 34
+      const enter = 1 - (1 - Math.min(1, u / 10)) ** 3
+      const leave = Math.max(0, (t - CUTIN + 8) / 8)
+      const dir = who ? -1 : 1
+      const size = Math.min(h * 0.56, width * 0.5)
+      const open = (size / 2) * enter * (1 - leave)
+      c.save()
+      c.translate(width / 2, h * 0.45)
+      c.rotate(-0.07 * dir)
+      c.beginPath()
+      c.rect(-width, -open, width * 2, open * 2)
+      c.fillStyle = skin.dark
+      c.fill()
+      c.save()
+      c.clip()
+      for (let i = 0; i < 34; i++) {
+        const y = (((i * 0.618) % 1) - 0.5) * size
+        const x = ((i * 397 + u * (56 + (i % 5) * 18)) % (width * 1.6)) - width * 0.8
+        c.fillStyle = i % 3 ? skin.main : skin.light
+        c.globalAlpha = 0.7
+        c.fillRect(-x * dir, y, 320, 3 + (i % 4) * 4)
+      }
+      c.globalAlpha = 1
+      c.translate(dir * (-width * (0.27 + (1 - enter) * 0.7) + u * 0.6), size * 0.6)
+      c.scale((size / 100) * dir, size / 100)
+      drawWarrior(c, f.kind, skin, { time: t * 1.5, crouch: 6, weapon: f.kind === 'shigure' ? -14 : f.kind === 'gougan' ? -118 : -62, power: 1, reach: f.kind === 'shigure' ? 8 : 0 })
+      c.restore()
+      c.fillStyle = skin.gold
+      c.fillRect(-width, -open - 7, width * 2, 9)
+      c.fillRect(-width, open - 2, width * 2, 9)
+      if (!leave) {
+        // 技の名を、一文字ずつ打ちつける
+        const name = [...k.specials.ult]
+        const letter = Math.min(size * 0.4, (width * 0.58) / name.length)
+        name.forEach((ch, i) => {
+          const v = u - 8 - i * 4
+          if (v < 0) return
+          const pop = 1 + Math.max(0, 1 - v / 6) * 1.8
+          c.save()
+          c.translate(dir * width * 0.18 + (i - (name.length - 1) / 2) * letter, 0)
+          c.scale(pop, pop)
+          text(ch, 0, letter * 0.4, letter, v < 5 ? skin.glow : '#fff')
+          c.restore()
+        })
+        if (u > 26) text(k.ultYomi, dir * width * 0.18, -letter * 0.68, letter * 0.27, skin.glow, 0.3)
+      }
+      c.restore()
+      // 字幕
+      if (u > 14) {
+        const px = Math.min(44, width * 0.036)
+        const y = h * 0.9
+        const shown = k.ultLine.slice(0, Math.ceil((u - 14) / 1.6))
+        c.globalAlpha = 0.82
+        c.fillStyle = '#000'
+        c.fillRect(0, y - px * 1.35, width, px * 2.1)
+        c.globalAlpha = 1
+        text(`「${shown}」`, width / 2, y, px, '#fff', 0.12)
+      }
+    }
+    c.restore()
+    if (t === CUTIN - 1) this.white = 1
   }
 
   private star(x: number, y: number, r: number, color: string, points = 5, turn = 0) {

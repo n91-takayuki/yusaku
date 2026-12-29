@@ -52,7 +52,7 @@ interface Swing {
   to: number
   reach: number
 }
-const REST: Record<KindName, number> = { guren: -38, gougan: 34, shigure: -68 }
+const REST: Record<KindName, number> = { guren: -38, gougan: 34, shigure: 8 }
 const SWINGS: Record<MoveName, Swing> = {
   jab: { ready: -70, from: -55, to: 18, reach: 16 },
   side: { ready: -165, from: -140, to: 32, reach: 18 },
@@ -66,12 +66,23 @@ const SWINGS: Record<MoveName, Swing> = {
   rise: { ready: 60, from: -88, to: -88, reach: 4 },
   burst: { ready: -150, from: -120, to: 600, reach: 10 },
   ult: { ready: -170, from: -160, to: 40, reach: 22 },
+  throw: { ready: -165, from: -150, to: 48, reach: 18 },
+  riposte: { ready: -160, from: -150, to: 34, reach: 22 },
+}
+const aim = (deg: number, reach = 12): Swing => ({ ready: deg - 8, from: deg, to: deg, reach })
+// 時雨は弓なので、振らずにねらう
+const BOW: Partial<Record<MoveName, Swing>> = {
+  side: aim(0), up: aim(-86), air: aim(25), airUp: aim(-86), airDown: aim(84), steam: aim(-12), rush: aim(-6), rise: aim(-86), burst: aim(58), ult: aim(-80),
 }
 const SLAM: Swing = { ready: -170, from: -150, to: 52, reach: 14 }
 const swingOf = (kind: KindName, name: MoveName): Swing => {
-  if (kind === 'gougan' && (name === 'burst' || name === 'ult')) return SLAM
-  if (kind === 'shigure' && name === 'ult') return SWINGS.rush
-  if (kind === 'shigure' && name === 'jab') return { ready: -20, from: -4, to: -4, reach: 28 }
+  if (kind === 'shigure') return BOW[name] ?? SWINGS[name]
+  if (kind === 'guren' && name === 'steam') return aim(-82, 14) // 陽炎の構え
+  if (kind === 'gougan') {
+    if (name === 'burst' || name === 'ult' || name === 'steam') return SLAM
+    if (name === 'rush') return aim(155, 24) // 槌を引いて、手でつかむ
+    if (name === 'rise') return { ready: -150, from: -150, to: 70, reach: 8 }
+  }
   return SWINGS[name]
 }
 
@@ -80,6 +91,13 @@ const ease = (k: number) => 1 - (1 - Math.max(0, Math.min(1, k))) ** 3
 export function swing(kind: KindName, name: MoveName, t: number, start: number, active: number, end: number) {
   const s = swingOf(kind, name)
   const rest = REST[kind]
+  if (kind === 'guren' && name === 'jab' && t >= start && t < start + active) {
+    // 三連斬り：上下に斬り返す
+    const n = Math.floor((t - start) / 4)
+    const k = ease(((t - start) % 4) / 3)
+    const [a, b] = n % 2 ? [40, -75] : [-75, 35]
+    return { weapon: a + (b - a) * k, reach: 16 + n * 3, trail: a }
+  }
   if (t < start) {
     const k = ease(t / start)
     return { weapon: rest + (s.ready - rest) * k, reach: -4 * k, trail: null }
@@ -140,7 +158,7 @@ function ribbon(c: Ctx, x: number, y: number, length: number, width: number, col
   shape(c, color, () => poly(c, [...top, ...low]))
 }
 
-const WEAPONS: Record<KindName, (c: Ctx, s: Skin, power: number, time: number) => void> = {
+export const WEAPONS: Record<KindName, (c: Ctx, s: Skin, power: number, time: number) => void> = {
   // 炎の大太刀
   guren(c, s, power, time) {
     if (power > 0) {
@@ -184,18 +202,34 @@ const WEAPONS: Record<KindName, (c: Ctx, s: Skin, power: number, time: number) =
       c.stroke()
     }
   },
-  // 水の長槍
+  // 水の大弓。ためるほど弦が引かれ、矢が光る
   shigure(c, s, power, time) {
-    shape(c, s.dark, () => c.roundRect(-46, -3.5, 122, 7, 3), 3)
-    ribbon(c, 66, 3, 26, 7, s.light, time, 0.8)
-    shape(c, s.gold, () => c.roundRect(66, -7, 9, 14, 2), 3)
-    if (power > 0) {
-      c.globalAlpha = 0.3 + power * 0.4
-      shape(c, s.glow, () => c.ellipse(96, 0, 34, 14 + Math.sin(time) * 3, 0, 0, TAU), 0)
-      c.globalAlpha = 1
+    const pull = -12 - power * 18
+    c.lineWidth = 2.5
+    c.strokeStyle = '#eef6ff'
+    c.beginPath()
+    c.moveTo(-8, -54)
+    c.lineTo(pull, 0)
+    c.lineTo(-8, 54)
+    c.stroke()
+    for (const [w, col] of [[12, INK], [6, s.main]] as const) {
+      c.beginPath()
+      c.moveTo(-9, -55)
+      c.quadraticCurveTo(4, -48, 7, -28)
+      c.quadraticCurveTo(13, -10, 7, 0)
+      c.quadraticCurveTo(13, 10, 7, 28)
+      c.quadraticCurveTo(4, 48, -9, 55)
+      c.lineWidth = w
+      c.strokeStyle = col
+      c.stroke()
     }
-    shape(c, '#f2fbff', () => poly(c, [[75, -5], [90, -12], [122, 0], [90, 12], [75, 5]]), 3)
-    shape(c, s.glow, () => poly(c, [[82, -2], [112, 0], [82, 2]]), 0)
+    for (const y of [-32, 32]) shape(c, s.gold, () => c.roundRect(1, y - 5, 11, 10, 2), 2.5)
+    if (power > 0) {
+      c.globalAlpha = 0.25 + power * 0.45
+      shape(c, s.glow, () => c.ellipse(30, 0, 34, 9 + power * 5 + Math.sin(time) * 2, 0, 0, TAU), 0)
+      c.globalAlpha = 1
+      shape(c, '#f2fbff', () => poly(c, [[pull, -2.5], [40, -2.5], [40, -9], [58, 0], [40, 9], [40, 2.5], [pull, 2.5]]), 2.5)
+    }
   },
 }
 
@@ -357,7 +391,7 @@ export function drawWarrior(c: Ctx, kind: KindName, s: Skin, pose: Pose = {}) {
   const hx = 17 + lean + (pose.reach ?? 0)
   const hy = neck + 17 + crouch * 0.3
   const angle = rad(pose.weapon ?? REST[kind])
-  const back = kind === 'gougan' ? 20 : 15 // 両手持ちの、うしろの手までの長さ
+  const back = kind === 'gougan' ? 20 : kind === 'shigure' ? 13 + (pose.power ?? 0) * 17 : 15 // 両手持ちの、うしろの手までの長さ
   const bx = hx - Math.cos(angle) * back
   const by = hy - Math.sin(angle) * back
 
