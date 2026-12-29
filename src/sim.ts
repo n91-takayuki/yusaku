@@ -1,16 +1,12 @@
 // 試合のルール。画面には何も描かないので、テストで動かせる
-import { move, type MoveName } from './moves'
+import { KINDS, move, type KindName } from './kinds'
+import type { Move, MoveName } from './moves'
 
 export const RULES = { stocks: 3, seconds: 180, suddenDamage: 150 }
 export const BLAST = { left: -900, right: 900, top: -760, bottom: 480 }
 export const FLOOR = 440 // 屋根の幅の半分
 
 const BODY = { half: 30, height: 86 }
-const RUN = 6.6
-const AIR = 5.6
-const GRAVITY = 0.62
-const FALL = 12
-const JUMP = 14.5
 const FULL_CHARGE = 60
 
 export interface Input {
@@ -26,6 +22,7 @@ export const idle = (): Input => ({ x: 0, y: 0, jump: false, attack: false, spec
 export type State = 'free' | 'charge' | 'attack' | 'hurt' | 'shield' | 'dodge' | 'dizzy' | 'helpless' | 'gone'
 
 export interface Fighter {
+  kind: KindName
   x: number
   y: number
   vx: number
@@ -63,6 +60,8 @@ export interface Shot {
   x: number
   y: number
   vx: number
+  vy: number
+  gravity: number
   life: number
   owner: number
 }
@@ -88,20 +87,20 @@ export interface World {
   winner: 0 | 1 | null
 }
 
-function fighter(x: number, face: 1 | -1): Fighter {
+function fighter(kind: KindName, x: number, face: 1 | -1): Fighter {
   return {
-    x, y: 0, vx: 0, vy: 0, face, ground: null, jumps: 1, damage: 0, stocks: RULES.stocks,
+    kind, x, y: 0, vx: 0, vy: 0, face, ground: null, jumps: KINDS[kind].airJumps, damage: 0, stocks: RULES.stocks,
     state: 'free', t: 0, length: 0, move: 'jab', power: 1, hit: false, shield: 50, safe: 0,
     airSpecial: false, airDodge: false, cool: 0, drop: 0, prev: idle(),
     buffer: { jump: 0, attack: 0, special: 0 },
   }
 }
 
-export function createWorld(): World {
+export function createWorld(kinds: [KindName, KindName] = ['guren', 'guren']): World {
   const roof: Platform = { x: 0, y: 0, half: FLOOR, vx: 0, thin: false }
   const world: World = {
     phase: 'ready', wait: 150, time: RULES.seconds * 60, sudden: false, clock: 0, freeze: 0,
-    fighters: [fighter(-240, 1), fighter(240, -1)],
+    fighters: [fighter(kinds[0], -240, 1), fighter(kinds[1], 240, -1)],
     plats: [roof, { x: 0, y: -185, half: 115, vx: 0, thin: true }],
     shots: [], events: [], winner: null,
   }
@@ -127,7 +126,7 @@ function attack(w: World, who: number, name: MoveName) {
   f.move = name
   f.power = 1
   f.hit = false
-  if (move(name).charge) set(f, 'charge')
+  if (move(f.kind, name).charge) set(f, 'charge')
   else {
     set(f, 'attack')
     w.events.push({ type: 'swing', move: name, who })
@@ -169,6 +168,7 @@ function act(w: World, who: number, input: Input): boolean {
 
 function control(w: World, who: number, input: Input) {
   const f = w.fighters[who]
+  const k = KINDS[f.kind]
   for (const key of ['jump', 'attack', 'special'] as const) {
     if (input[key] && !f.prev[key]) f.buffer[key] = 7
     else if (f.buffer[key] > 0) f.buffer[key]--
@@ -181,7 +181,7 @@ function control(w: World, who: number, input: Input) {
   switch (f.state) {
     case 'free':
     case 'helpless': {
-      want = walk * (f.ground ? RUN : AIR)
+      want = walk * (f.ground ? k.run : k.air)
       if (f.state === 'helpless') {
         if (f.ground) set(f, 'free')
         break
@@ -192,7 +192,7 @@ function control(w: World, who: number, input: Input) {
         if (!f.ground) f.jumps--
         f.buffer.jump = 0
         f.ground = null
-        f.vy = -JUMP
+        f.vy = -k.jump
         w.events.push({ type: 'jump', x: f.x, y: f.y, who })
       } else if (input.shield && f.ground && f.shield > 5) {
         set(f, 'shield')
@@ -228,13 +228,13 @@ function control(w: World, who: number, input: Input) {
       break
     }
     case 'attack': {
-      const m = move(f.move)
+      const m = move(f.kind, f.move)
       const live = f.t >= m.start && f.t < m.start + m.active
-      if (!f.ground) want = walk * AIR
+      if (!f.ground) want = walk * k.air
       if (f.move === 'rush') {
         want = null
         if (f.t < m.start) f.vx *= 0.8
-        else if (live) f.vx = f.face * 13
+        else if (live) f.vx = f.face * m.dash!
         else f.vx *= 0.85
         if (live || f.t < m.start) f.vy = Math.min(f.vy, 0.6)
       } else if (f.move === 'rise') {
@@ -242,11 +242,11 @@ function control(w: World, who: number, input: Input) {
         if (f.t < m.start) f.vy = Math.min(f.vy, 1)
         if (f.t === m.start) {
           f.ground = null
-          f.vy = -19
+          f.vy = -m.lift!
         }
       } else if (f.move === 'steam' && f.t === m.start) {
-        f.cool = 48
-        w.shots.push({ x: f.x + f.face * 52, y: f.y - 58, vx: f.face * 10.5, life: 62, owner: who })
+        f.cool = k.shot.cool
+        w.shots.push({ x: f.x + f.face * 52, y: f.y - 58, vx: f.face * k.shot.vx, vy: k.shot.vy, gravity: k.shot.gravity, life: k.shot.life, owner: who })
         w.events.push({ type: 'shot', x: f.x, y: f.y, who })
       }
       if (f.t >= m.start + m.active + m.end) set(f, f.move === 'rise' && !f.ground ? 'helpless' : 'free')
@@ -265,9 +265,9 @@ function control(w: World, who: number, input: Input) {
 
   const hurt = f.state === 'hurt'
   if (!f.ground) {
-    f.vy += hurt ? 0.45 : GRAVITY
+    f.vy += hurt ? 0.45 : k.gravity
     const fast = f.state === 'free' && input.y > 0.75 && f.vy > 0
-    const limit = fast ? FALL * 1.5 : FALL
+    const limit = fast ? k.fall * 1.5 : k.fall
     if (fast) f.vy += 1.2
     if (!hurt && f.vy > limit) f.vy = limit
   }
@@ -312,7 +312,7 @@ function travel(w: World, who: number) {
     }
     f.vy = 0
     f.ground = p
-    f.jumps = 1
+    f.jumps = KINDS[f.kind].airJumps
     f.airSpecial = false
     f.airDodge = false
     f.drop = -9
@@ -330,9 +330,8 @@ function breakShield(w: World, who: number) {
   w.events.push({ type: 'break', x: f.x, y: f.y - 45, who })
 }
 
-function strike(w: World, who: number, name: MoveName, power: number, dir: number, x: number, y: number) {
+function strike(w: World, who: number, m: Move, power: number, dir: number, x: number, y: number) {
   const f = w.fighters[who]
-  const m = move(name)
   const damage = m.damage * power
   if (f.state === 'shield') {
     f.shield -= damage * 1.4
@@ -343,7 +342,7 @@ function strike(w: World, who: number, name: MoveName, power: number, dir: numbe
     return
   }
   f.damage = Math.min(999, f.damage + damage)
-  const speed = launchSpeed(m.kb, m.grow, f.damage, power)
+  const speed = (launchSpeed(m.kb, m.grow, f.damage, power) * 2) / (1 + KINDS[f.kind].weight)
   let angle = (m.angle * Math.PI) / 180
   if (angle < 0 && f.ground) angle = -angle // 床の上で下に打たれたら、上へはねる
   f.vx = Math.cos(angle) * speed * dir
@@ -365,7 +364,7 @@ function collide(w: World) {
   const hits: (() => void)[] = []
   w.fighters.forEach((f, who) => {
     if (f.state !== 'attack' || f.hit) return
-    const m = move(f.move)
+    const m = move(f.kind, f.move)
     if (m.shot || f.t < m.start || f.t >= m.start + m.active) return
     const other = w.fighters[1 - who]
     const [bx, by, bw, bh] = m.box
@@ -373,18 +372,22 @@ function collide(w: World) {
     if (!hittable(other) || !overlap(other, x, f.y + by, bw, bh)) return
     f.hit = true
     const dir = m.both ? Math.sign(other.x - f.x) || f.face : f.face
-    const { move: name, power } = f
-    hits.push(() => strike(w, 1 - who, name, power, dir, (f.x + other.x) / 2 + dir * 14, other.y - 48))
+    const { power } = f
+    hits.push(() => strike(w, 1 - who, m, power, dir, (f.x + other.x) / 2 + dir * 14, other.y - 48))
   })
   w.shots = w.shots.filter((s) => {
     s.x += s.vx
+    s.y += s.vy
     s.vx *= 0.985
+    s.vy += s.gravity
     s.life--
     const other = w.fighters[1 - s.owner]
     if (hittable(other) && overlap(other, s.x - 20, s.y - 20, 40, 40)) {
-      hits.push(() => strike(w, 1 - s.owner, 'steam', 1, Math.sign(s.vx), s.x, s.y))
+      hits.push(() => strike(w, 1 - s.owner, move(w.fighters[s.owner].kind, 'steam'), 1, Math.sign(s.vx), s.x, s.y))
       return false
     }
+    // 重い石は、屋根に落ちたら消える
+    if (s.gravity && s.y > -12 && Math.abs(s.x) < FLOOR) return false
     return s.life > 0
   })
   for (const apply of hits) apply()
@@ -402,7 +405,7 @@ function startSudden(w: World) {
   w.wait = 120
   w.shots = []
   w.fighters.forEach((f, i) => {
-    const fresh = fighter(i ? 240 : -240, i ? -1 : 1)
+    const fresh = fighter(f.kind, i ? 240 : -240, i ? -1 : 1)
     fresh.stocks = 1
     fresh.damage = RULES.suddenDamage
     fresh.ground = w.plats[0]
@@ -430,7 +433,7 @@ function judge(w: World) {
   w.fighters.forEach((f, who) => {
     if (f.state !== 'gone' || ++f.t < 70) return
     const { stocks } = f
-    Object.assign(f, fighter(who ? 150 : -150, who ? -1 : 1), { stocks, y: -420, safe: 130, prev: f.prev })
+    Object.assign(f, fighter(f.kind, who ? 150 : -150, who ? -1 : 1), { stocks, y: -420, safe: 130, prev: f.prev })
   })
 
   if (w.sudden) return

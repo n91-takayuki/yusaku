@@ -9,8 +9,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['apple-touch-icon.png'],
       manifest: {
-        name: 'ソラトバシ',
-        short_name: 'ソラトバシ',
+        name: 'ツクモバースト',
+        short_name: 'ツクモバースト',
         lang: 'ja',
         display: 'fullscreen',
         start_url: './',

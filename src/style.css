@@ -289,18 +289,21 @@ body {
 }
 
 [data-screen='title'] #title,
+[data-screen='help'] #help,
 [data-screen='pause'] #pause,
 [data-screen='result'] #result {
   display: flex;
 }
 
 [data-screen='title'] :is(#hud, #controls, #pauseButton, #banner),
+[data-screen='help'] :is(#hud, #controls, #pauseButton, #banner),
 [data-screen='pause'] :is(#controls, #pauseButton, #banner),
 [data-screen='result'] :is(#hud, #controls, #pauseButton, #banner) {
   display: none;
 }
 
 #pause,
+#help,
 #result {
   background: rgb(43 26 51 / 0.45);
 }
@@ -311,13 +314,24 @@ body {
 }
 
 .logo h1 {
-  font-size: clamp(52px, 8.2vw, 104px);
+  font-size: clamp(48px, 8vw, 96px);
   font-weight: 900;
   line-height: 1.15;
   color: var(--yellow);
   -webkit-text-stroke: 14px var(--ink);
   paint-order: stroke fill;
   transform: rotate(-4deg);
+}
+
+.logo h1 span {
+  display: block;
+  margin: 0;
+  color: inherit;
+}
+
+.logo h1 span + span {
+  color: #ff7a4d;
+  font-size: 1.12em;
 }
 
 .logo p {
@@ -406,15 +420,18 @@ legend {
 
 label {
   position: relative;
-  padding: 9px 12px;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  min-height: 48px;
+  padding: 4px 6px;
   border-radius: 14px;
   border: 3px solid #cbb48f;
   font-size: 15px;
 }
 
 label b {
-  display: block;
-  font-size: 18px;
+  font-size: 17px;
 }
 
 label input {
@@ -427,14 +444,81 @@ label:has(:checked) {
   border-color: var(--ink);
 }
 
+.setup {
+  width: min(500px, 100%);
+  gap: 10px;
+  padding: 16px 20px;
+}
+
+.levels {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.picks {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+#you {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.picks canvas,
+.picks i {
+  width: 66px;
+  height: 66px;
+}
+
+.picks i {
+  font: 900 44px/66px system-ui, sans-serif;
+  text-align: center;
+}
+
+.picks b {
+  font-size: 15px;
+}
+
+.picks small {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.setup .big {
+  min-height: 62px;
+}
+
+#specials {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 14px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: #f7e3bd;
+  font-size: 15px;
+}
+
+#specials dt {
+  grid-column: 1 / -1;
+  font-weight: 800;
+}
+
+#specials dd b {
+  margin-left: 8px;
+}
+
 .how {
   display: none;
   gap: 5px;
   font-size: 15px;
 }
 
-#title:has([value='stick']:checked) .how.stick,
-#title:has([value='easy']:checked) .how.easy {
+body:has(#title [name='mode'][value='stick']:checked) .how.stick,
+body:has(#title [name='mode'][value='easy']:checked) .how.easy {
   display: grid;
 }
 

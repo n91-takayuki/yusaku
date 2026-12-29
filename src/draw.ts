@@ -1,14 +1,22 @@
 import type { Fighter, GameEvent, World } from './sim'
 import { BLAST } from './sim'
-import { move } from './moves'
+import { KINDS, move, type KindName } from './kinds'
 
 const INK = '#2b1a33'
 const TAU = Math.PI * 2
-export const SKINS = [
-  { body: '#e2502f', dark: '#b33420', light: '#ff8a5c', tag: 'きみ' },
-  { body: '#2f8f8a', dark: '#1f6664', light: '#6cc9bd', tag: 'CPU' },
-]
-type Skin = (typeof SKINS)[number]
+export interface Skin {
+  body: string
+  dark: string
+  light: string
+}
+/** 1つ目が本来の色、2つ目は同じキャラ同士のときの CPU の色 */
+const SKINS: Record<KindName, [Skin, Skin]> = {
+  guren: [{ body: '#e2502f', dark: '#b33420', light: '#ff8a5c' }, { body: '#2f8f8a', dark: '#1f6664', light: '#6cc9bd' }],
+  gougan: [{ body: '#9a9db0', dark: '#6a6d85', light: '#d2d5e2' }, { body: '#b98a5e', dark: '#85593a', light: '#e6bf92' }],
+  shigure: [{ body: '#6a4fc4', dark: '#46318f', light: '#a893f0' }, { body: '#d4517f', dark: '#97305a', light: '#f59bb9' }],
+}
+export const skinOf = (kinds: [KindName, KindName], who: number) => SKINS[kinds[who]][who === 1 && kinds[0] === kinds[1] ? 1 : 0]
+const TAGS = ['きみ', 'CPU']
 type Ctx = CanvasRenderingContext2D
 
 interface Puff {
@@ -36,9 +44,21 @@ function shape(c: Ctx, fill: string, path: () => void, width = 5) {
 }
 const oval = (c: Ctx, x: number, y: number, rx: number, ry: number, turn = 0) => c.ellipse(x, y, rx, ry, turn, 0, TAU)
 
-/** やかん。足もとが原点、右向き */
-export function drawKettle(c: Ctx, skin: Skin, pose: { step?: number; air?: boolean; blink?: boolean; hurt?: boolean; tilt?: number; punch?: [number, number]; squash?: number; lid?: number }) {
-  const { step = 0, air = false, punch, squash = 0, lid = 0 } = pose
+interface Pose {
+  step?: number
+  air?: boolean
+  blink?: boolean
+  hurt?: boolean
+  tilt?: number
+  punch?: [number, number]
+  squash?: number
+  lid?: number // やかんのふた、石うすの上石が浮く高さ
+  open?: number // 傘の開き具合（0〜1）
+}
+
+/** 道具おばけ。足もとが原点、右向き */
+export function drawTool(c: Ctx, kind: KindName, skin: Skin, pose: Pose) {
+  const { step = 0, air = false, punch, squash = 0 } = pose
   c.save()
   c.lineJoin = c.lineCap = 'round'
   // 足
@@ -61,43 +81,7 @@ export function drawKettle(c: Ctx, skin: Skin, pose: { step?: number; air?: bool
     shape(c, '#fff3dc', () => oval(c, x, y, 10, 10), 4)
   }
   if (!punch) hand(-34, 8 + Math.sin(step) * 5)
-  // 持ち手
-  c.beginPath()
-  c.arc(0, -20, 27, Math.PI * 1.08, Math.PI * 1.92)
-  c.lineWidth = 15
-  c.strokeStyle = INK
-  c.stroke()
-  c.lineWidth = 6
-  c.strokeStyle = '#ffd56b'
-  c.stroke()
-  // 注ぎ口
-  shape(c, skin.dark, () => {
-    c.moveTo(24, 10)
-    c.quadraticCurveTo(44, 6, 45, -20)
-    c.lineTo(57, -22)
-    c.quadraticCurveTo(58, 16, 26, 24)
-    c.closePath()
-  })
-  // 胴
-  shape(c, skin.body, () => {
-    c.moveTo(-22, -24)
-    c.lineTo(22, -24)
-    c.quadraticCurveTo(43, -2, 35, 18)
-    c.quadraticCurveTo(28, 27, 0, 27)
-    c.quadraticCurveTo(-28, 27, -35, 18)
-    c.quadraticCurveTo(-43, -2, -22, -24)
-  })
-  c.save()
-  c.globalAlpha = 0.75
-  shape(c, skin.light, () => oval(c, -21, -7, 5, 11, 0.45), 0)
-  c.restore()
-  // ふた
-  shape(c, skin.dark, () => {
-    c.moveTo(-25, -23 - lid)
-    c.quadraticCurveTo(0, -39 - lid, 25, -23 - lid)
-    c.closePath()
-  })
-  shape(c, '#ffd56b', () => oval(c, 0, -35 - lid, 6, 6), 4)
+  BODIES[kind](c, skin, pose)
   // 顔
   c.lineWidth = 4
   c.strokeStyle = c.fillStyle = INK
@@ -139,6 +123,117 @@ export function drawKettle(c: Ctx, skin: Skin, pose: { step?: number; air?: bool
   c.restore()
 }
 
+function kettle(c: Ctx, skin: Skin, { lid = 0 }: Pose) {
+  // 持ち手
+  c.beginPath()
+  c.arc(0, -20, 27, Math.PI * 1.08, Math.PI * 1.92)
+  c.lineWidth = 15
+  c.strokeStyle = INK
+  c.stroke()
+  c.lineWidth = 6
+  c.strokeStyle = '#ffd56b'
+  c.stroke()
+  // 注ぎ口
+  shape(c, skin.dark, () => {
+    c.moveTo(24, 10)
+    c.quadraticCurveTo(44, 6, 45, -20)
+    c.lineTo(57, -22)
+    c.quadraticCurveTo(58, 16, 26, 24)
+    c.closePath()
+  })
+  // 胴
+  shape(c, skin.body, () => {
+    c.moveTo(-22, -24)
+    c.lineTo(22, -24)
+    c.quadraticCurveTo(43, -2, 35, 18)
+    c.quadraticCurveTo(28, 27, 0, 27)
+    c.quadraticCurveTo(-28, 27, -35, 18)
+    c.quadraticCurveTo(-43, -2, -22, -24)
+  })
+  c.save()
+  c.globalAlpha = 0.75
+  shape(c, skin.light, () => oval(c, -21, -7, 5, 11, 0.45), 0)
+  c.restore()
+  // ふた
+  shape(c, skin.dark, () => {
+    c.moveTo(-25, -23 - lid)
+    c.quadraticCurveTo(0, -39 - lid, 25, -23 - lid)
+    c.closePath()
+  })
+  shape(c, '#ffd56b', () => oval(c, 0, -35 - lid, 6, 6), 4)
+}
+
+function mill(c: Ctx, skin: Skin, pose: Pose) {
+  const lid = Math.min(6, (pose.lid ?? 0) / 2) // 顔がずれないように少しだけ浮かせる
+  // 下石
+  shape(c, skin.dark, () => c.roundRect(-43, 6, 86, 22, 7))
+  // 取っ手
+  shape(c, '#a8663e', () => c.roundRect(-37, -58 - lid, 12, 30, 5))
+  // 上石
+  c.translate(0, -lid)
+  shape(c, skin.body, () => c.roundRect(-38, -32, 76, 40, 9))
+  shape(c, skin.light, () => oval(c, 0, -32, 38, 9))
+  shape(c, INK, () => oval(c, 5, -33, 9, 3), 0)
+  c.lineWidth = 4
+  c.strokeStyle = skin.dark
+  for (const x of [-27, -17]) {
+    c.beginPath()
+    c.moveTo(x, -13)
+    c.lineTo(x - 2, 1)
+    c.stroke()
+  }
+  c.translate(0, lid)
+  c.strokeStyle = skin.body
+  for (const x of [-28, -10, 8, 26]) {
+    c.beginPath()
+    c.moveTo(x, 14)
+    c.lineTo(x + 5, 22)
+    c.stroke()
+  }
+}
+
+function umbrella(c: Ctx, skin: Skin, { open = 0 }: Pose) {
+  const w = 34 + open * 32
+  const low = 24 - open * 20
+  // 柄
+  c.beginPath()
+  c.moveTo(0, 0)
+  c.lineTo(0, 30)
+  c.lineWidth = 13
+  c.strokeStyle = INK
+  c.stroke()
+  c.lineWidth = 5
+  c.strokeStyle = '#d99a5b'
+  c.stroke()
+  // 傘
+  const edge = () => {
+    for (let i = 0; i < 4; i++) c.quadraticCurveTo(w - (i + 0.5) * (w / 2), low - 9, w - (i + 1) * (w / 2), low)
+  }
+  shape(c, skin.body, () => {
+    c.moveTo(0, -56)
+    c.quadraticCurveTo(w * 0.62, -36, w, low)
+    edge()
+    c.quadraticCurveTo(-w * 0.62, -36, 0, -56)
+  })
+  // 白い帯
+  c.save()
+  c.clip()
+  shape(c, '#fff3dc', () => c.roundRect(-70, -36 + open * 8, 140, 11, 0), 0)
+  c.lineWidth = 3
+  c.strokeStyle = skin.dark
+  for (const x of [-w * 0.55, w * 0.55]) {
+    c.beginPath()
+    c.moveTo(0, -56)
+    c.quadraticCurveTo(x * 0.8, -26, x, low)
+    c.stroke()
+  }
+  c.restore()
+  // 石突き
+  shape(c, '#ffd56b', () => c.roundRect(-5, -68, 10, 15, 4), 4)
+}
+
+const BODIES: Record<KindName, (c: Ctx, skin: Skin, pose: Pose) => void> = { guren: kettle, gougan: mill, shigure: umbrella }
+
 /** 技のときの手の先（胴の中心から） */
 const REACH: Record<string, [number, number]> = {
   jab: [66, -4], side: [90, -4], up: [6, -92], down: [66, 34], air: [50, 6], airUp: [4, -88], airDown: [6, 56], steam: [30, -12], rush: [56, 0], rise: [16, -62], burst: [46, 10],
@@ -153,6 +248,7 @@ export class View {
   private shake = 0
   private flash = [0, 0]
   private frame = 0
+  private kinds: [KindName, KindName] = ['guren', 'guren']
   private stars = Array.from({ length: 34 }, (_, i) => ({ x: (i * 0.6180339) % 1, y: ((i * i * 0.137) % 1) * 0.4, r: 1 + (i % 3) * 0.6 }))
 
   constructor(private canvas: HTMLCanvasElement) {
@@ -199,7 +295,7 @@ export class View {
         const x = Math.max(BLAST.left, Math.min(BLAST.right, e.x))
         const y = Math.max(BLAST.top, Math.min(BLAST.bottom, e.y))
         const side = x === e.x ? 0 : -Math.sign(e.x)
-        this.puffs.push({ x, y, vx: side, vy: side ? 0 : e.y > 0 ? -1 : 1, r: 95, life: 42, max: 42, color: SKINS[e.who].light, kind: 'beam' })
+        this.puffs.push({ x, y, vx: side, vy: side ? 0 : e.y > 0 ? -1 : 1, r: 95, life: 42, max: 42, color: skinOf(this.kinds, e.who).light, kind: 'beam' })
         this.burst(x, y, 24, 17, '#fff7e0', 'spark', 13)
         this.shake = 24
       }
@@ -209,6 +305,7 @@ export class View {
   draw(w: World, still = false, title = false) {
     const { c } = this
     if (!still) this.frame++
+    this.kinds = [w.fighters[0].kind, w.fighters[1].kind]
     this.follow(w, title)
     this.sky()
     c.save()
@@ -221,7 +318,7 @@ export class View {
     c.translate(-this.cam.x, -this.cam.y)
     this.roof(w)
     this.board(w)
-    for (const s of w.shots) this.steam(s.x, s.y)
+    for (const s of w.shots) this.shot(this.kinds[s.owner], s.x, s.y)
     w.fighters.forEach((f, i) => this.fighter(w, f, i, !title))
     this.particles(still)
     c.restore()
@@ -366,8 +463,23 @@ export class View {
     shape(c, '#c98a55', () => c.roundRect(p.x - p.half, p.y - 1, p.half * 2, 17, 7), 5)
   }
 
-  private steam(x: number, y: number) {
+  private shot(kind: KindName, x: number, y: number) {
     const { c } = this
+    if (kind === 'gougan') {
+      c.save()
+      c.translate(x, y)
+      c.rotate(this.frame / 7)
+      shape(c, '#9a9db0', () => {
+        for (const [px, py] of [[-20, -6], [-8, -19], [13, -16], [21, 3], [9, 19], [-13, 16]]) c.lineTo(px, py)
+        c.closePath()
+      }, 4)
+      c.restore()
+      return
+    }
+    if (kind === 'shigure') {
+      for (const [dx, dy] of [[0, -11], [14, 2], [-6, 13]]) shape(c, '#9fe0ff', () => oval(c, x + dx, y + dy, 15, 6), 3)
+      return
+    }
     const s = Math.sin(this.frame / 3) * 2
     shape(c, '#fff9ee', () => {
       c.arc(x - 9, y + 5, 14 + s, 0, TAU)
@@ -386,15 +498,16 @@ export class View {
   private fighter(w: World, f: Fighter, i: number, tag: boolean) {
     if (f.state === 'gone') return
     const { c } = this
-    const skin = SKINS[i]
-    const m = move(f.move)
+    const skin = skinOf(this.kinds, i)
+    const k = KINDS[f.kind]
+    const m = move(f.kind, f.move)
     const attacking = f.state === 'attack'
     const live = attacking && f.t >= m.start && f.t < m.start + m.active
     const speed = Math.hypot(f.vx, f.vy)
     const running = f.ground && f.state === 'free' && Math.abs(f.vx) > 0.8
 
     if (f.state === 'hurt' && speed > 11 && this.frame % 2 === 0) this.puffs.push({ x: f.x, y: f.y - 45, vx: 0, vy: 0, r: 20, life: 24, max: 24, color: '#fff3dc', kind: 'puff' })
-    if (live && f.move === 'rise' && this.frame % 2 === 0) this.puffs.push({ x: f.x, y: f.y, vx: 0, vy: 2, r: 19, life: 20, max: 20, color: '#fff9ee', kind: 'puff' })
+    if (live && f.move === 'rise' && this.frame % 2 === 0) this.puffs.push({ x: f.x, y: f.y, vx: 0, vy: 2, r: 19, life: 20, max: 20, color: f.kind === 'gougan' ? '#c9b8a6' : f.kind === 'shigure' ? '#9fe0ff' : '#fff9ee', kind: 'puff' })
 
     c.save()
     c.translate(f.x, f.y)
@@ -414,11 +527,16 @@ export class View {
     }
     if (f.state === 'dodge') tilt = f.ground ? this.frame * 0.4 : 0.3
     if (f.state === 'helpless') tilt = Math.PI + Math.sin(this.frame / 8) * 0.2
+    if (f.state === 'helpless' && f.kind === 'shigure') tilt = Math.sin(this.frame / 12) * 0.15
+    if (live && f.kind === 'gougan' && f.move === 'rush') tilt = this.frame * 0.45
     c.scale(f.face, 1)
-    if (live) this.swoosh(f.move)
+    if (live) this.swoosh(f.move, m.box)
     const flash = this.flash[i] > 0
     if (flash) this.flash[i]--
-    drawKettle(c, flash ? { ...skin, body: '#fff', dark: '#ffe1c4' } : skin, {
+    // 傘は、落ちるときや大技で開く
+    const wide = live && (f.move === 'rise' || f.move === 'burst')
+    const open = f.kind !== 'shigure' ? 0 : wide || f.state === 'helpless' ? 1 : f.state === 'shield' ? 0.8 : !f.ground && f.vy > 1 && f.state === 'free' ? 0.6 : 0
+    drawTool(c, f.kind, flash ? { ...skin, body: '#fff', dark: '#ffe1c4' } : skin, {
       step: running ? f.x / 17 : 0,
       air: !f.ground,
       blink: this.frame % 190 < 7,
@@ -427,6 +545,7 @@ export class View {
       punch,
       squash: f.state === 'charge' ? 0.1 : f.state === 'shield' ? 0.06 : 0,
       lid: f.state === 'charge' && f.t > 8 ? 4 + Math.abs(Math.sin(this.frame)) * 7 : live && f.move === 'burst' ? 20 : 0,
+      open,
     })
     c.restore()
 
@@ -443,14 +562,15 @@ export class View {
     }
     if (!tag) return
     // だれが自分か分かる札
+    const label = `${TAGS[i]} ${k.name}`
     c.font = '800 19px "Hiragino Maru Gothic ProN", system-ui, sans-serif'
     c.textAlign = 'center'
     const y = f.y - 118
     c.lineWidth = 6
     c.strokeStyle = INK
-    c.strokeText(skin.tag, f.x, y)
+    c.strokeText(label, f.x, y)
     c.fillStyle = '#fff'
-    c.fillText(skin.tag, f.x, y)
+    c.fillText(label, f.x, y)
     if (w.phase === 'ready' && i === 0) shape(c, '#ffe27a', () => {
       const d = y - 32 + Math.sin(this.frame / 7) * 5
       c.moveTo(f.x - 13, d - 14)
@@ -460,7 +580,7 @@ export class View {
     }, 4)
   }
 
-  private swoosh(name: Fighter['move']) {
+  private swoosh(name: Fighter['move'], [, , width, height]: readonly number[]) {
     const { c } = this
     c.save()
     c.globalAlpha = 0.85
@@ -468,15 +588,16 @@ export class View {
     c.lineCap = 'round'
     c.lineWidth = 15
     c.beginPath()
-    if (name === 'side') c.arc(8, -50, 88, -0.95, 0.45)
+    if (name === 'side') c.arc(8, -50, width - 14, -0.8, 0.4)
     else if (name === 'jab') c.arc(4, -50, 66, -0.4, 0.3)
     else if (name === 'up' || name === 'airUp') c.arc(0, -74, 74, -2.6, -0.55)
-    else if (name === 'down') c.ellipse(0, -14, 84, 17, 0, 0, TAU)
+    else if (name === 'down') c.ellipse(0, -14, width / 2, 17, 0, 0, TAU)
     else if (name === 'air') c.arc(0, -46, 62, this.frame, this.frame + 4.2)
     else if (name === 'airDown') c.arc(0, -20, 50, 0.4, 2.7)
     else if (name === 'burst') {
       c.lineWidth = 22
-      c.arc(0, -56, 84, this.frame * 0.3, this.frame * 0.3 + 5.4)
+      if (height < 80) c.ellipse(0, -12, width / 2, 24, 0, 0, TAU)
+      else c.arc(0, -56, 84, this.frame * 0.3, this.frame * 0.3 + 5.4)
     } else if (name === 'rush')
       for (const y of [-74, -48, -22]) {
         c.moveTo(-54, y)
@@ -548,11 +669,11 @@ export class View {
     if (x > -10 && x < this.w + 10 && y > -10 && y < this.h + 10) return
     const cx = Math.max(38, Math.min(this.w - 38, x))
     const cy = Math.max(110, Math.min(this.h - 38, y))
-    shape(c, SKINS[i].body, () => c.arc(cx, cy, 24, 0, TAU), 4)
+    shape(c, skinOf(this.kinds, i).body, () => c.arc(cx, cy, 24, 0, TAU), 4)
     c.save()
     c.translate(cx, cy + 20)
     c.scale(0.4, 0.4)
-    drawKettle(c, SKINS[i], { hurt: true, air: true })
+    drawTool(c, f.kind, skinOf(this.kinds, i), { hurt: true, air: true })
     c.restore()
   }
 }

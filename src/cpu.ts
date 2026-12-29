@@ -1,10 +1,18 @@
-import { move } from './moves'
 import { FLOOR, idle, type Input, type World } from './sim'
 
-/** CPU。rate は判断の間隔（小さいほど強い）、guard は守る確率 */
-export const LEVELS = { normal: { rate: 15, guard: 0.35, attack: 0.62 } }
+/**
+ * CPU の強さ。rate は判断の間隔、guard は守る確率、attack は近くで攻める確率、
+ * charge はチャンスでためる確率、miss は相手に近づかずにぼんやりする確率
+ */
+export const LEVELS = {
+  easy: { rate: 32, guard: 0.05, attack: 0.36, charge: 0.1, miss: 0.35 },
+  normal: { rate: 15, guard: 0.35, attack: 0.62, charge: 0.5, miss: 0 },
+  hard: { rate: 8, guard: 0.6, attack: 0.82, charge: 0.6, miss: 0 },
+}
+export type Level = keyof typeof LEVELS
 
-export function createCpu(who: 0 | 1, level = LEVELS.normal, random: () => number = Math.random) {
+export function createCpu(who: 0 | 1, name: Level = 'normal', random: () => number = Math.random) {
+  const level = LEVELS[name]
   let plan = idle()
   let hold = 0 // 攻撃ボタンを押し続ける残り
   let wait = 0
@@ -50,6 +58,11 @@ export function createCpu(who: 0 | 1, level = LEVELS.normal, random: () => numbe
       return { ...plan }
     }
 
+    if (random() < level.miss) {
+      plan.x = random() < 0.3 ? home * 0.5 : 0
+      return { ...plan }
+    }
+
     const threat =
       ((foe.state === 'attack' || foe.state === 'charge') && near < 150 && Math.abs(dy) < 130) ||
       w.shots.some((s) => s.owner !== who && Math.sign(me.x - s.x) === Math.sign(s.vx) && Math.abs(me.x - s.x) < 170)
@@ -68,8 +81,8 @@ export function createCpu(who: 0 | 1, level = LEVELS.normal, random: () => numbe
         else if (r < 0.88) plan.y = -1
         else plan.y = 1
         // 相手のダメージが多いときや、ふらついているときは、ためて打つ
-        const greedy = foe.state === 'dizzy' || (foe.damage > 70 && random() < 0.5)
-        hold = move('side').charge && greedy ? 28 : 3
+        const greedy = foe.state === 'dizzy' || (foe.damage > 70 && random() < level.charge)
+        hold = greedy ? 28 : 3
       } else plan.x = random() < 0.4 ? -to : 0
       return { ...plan }
     }

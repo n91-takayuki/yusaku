@@ -3,12 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="apple-mobile-web-app-title" content="ソラトバシ" />
+    <meta name="apple-mobile-web-app-title" content="ツクモバースト" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="theme-color" content="#4b3a78" />
     <link rel="icon" href="./icon-192.png" />
     <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
-    <title>ソラトバシ</title>
+    <title>ツクモバースト</title>
   </head>
   <body data-screen="title">
     <canvas id="view" aria-hidden="true"></canvas>
@@ -16,12 +16,12 @@
     <div id="hud">
       <div class="card you">
         <canvas class="face" width="96" height="96" aria-hidden="true"></canvas>
-        <div><b class="damage">0%</b><p class="stocks"><span>きみ</span><i></i><i></i><i></i></p></div>
+        <div><b class="damage">0%</b><p class="stocks"><span class="who">きみ</span><i></i><i></i><i></i></p></div>
       </div>
       <p id="time">3:00</p>
       <div class="card cpu">
         <canvas class="face" width="96" height="96" aria-hidden="true"></canvas>
-        <div><b class="damage">0%</b><p class="stocks"><span>CPU</span><i></i><i></i><i></i></p></div>
+        <div><b class="damage">0%</b><p class="stocks"><span class="who">CPU</span><i></i><i></i><i></i></p></div>
       </div>
     </div>
     <p id="banner" aria-live="polite"></p>
@@ -40,31 +40,51 @@
 
     <main id="title" class="screen">
       <div class="logo">
-        <h1>ソラトバシ</h1>
-        <p>やかん 対 やかん <span class="rules"></span></p>
+        <h1><span>ツクモ</span><span>バースト</span></h1>
+        <p>道具おばけの空中バトル <span class="rules"></span></p>
       </div>
-      <div class="panel">
-        <button class="start big" type="button">たたかう</button>
+      <div class="panel setup">
+        <fieldset class="picks" id="you"><legend>きみ</legend></fieldset>
+        <fieldset class="picks" id="foe"><legend>あいて</legend></fieldset>
+        <fieldset class="levels">
+          <legend>CPUの強さ</legend>
+          <label><input type="radio" name="level" value="easy" /><b>よわい</b></label>
+          <label><input type="radio" name="level" value="normal" /><b>ふつう</b></label>
+          <label><input type="radio" name="level" value="hard" /><b>つよい</b></label>
+        </fieldset>
         <fieldset>
           <legend>そうさ</legend>
-          <label><input type="radio" name="mode" value="stick" /><span><b>スティック</b>ねらって戦う</span></label>
-          <label><input type="radio" name="mode" value="easy" /><span><b>かんたん</b>3ボタンで戦う</span></label>
+          <label><input type="radio" name="mode" value="stick" /><b>スティック</b></label>
+          <label><input type="radio" name="mode" value="easy" /><b>かんたん</b></label>
         </fieldset>
+        <button class="start big" type="button">たたかう</button>
+        <div class="row">
+          <button id="toHelp" class="plain" type="button">あそびかた</button>
+          <button id="sound" class="plain" type="button"></button>
+        </div>
+      </div>
+    </main>
+
+    <section id="help" class="screen">
+      <div class="panel">
+        <h2>あそびかた</h2>
+        <p>ダメージがたまるほど、遠くへ飛ばされる。画面の外に出ると1ストック減る。</p>
         <div class="how stick">
           <p><b>こうげき</b> スティックの向きで技が変わる。長おしで強くなる</p>
-          <p><b>わざ</b> そのまま：湯気／横：突進／上：大ジャンプ／下：まわりに蒸気</p>
-          <p><b>ジャンプ</b> 空中でもう1回とべる</p>
+          <p><b>ジャンプ</b> 空中でもとべる</p>
           <p><b>ガード</b> 押したまま横で回避</p>
+          <p><b>わざ</b> 向きで4種類。落ちそうなときは上＋わざ</p>
         </div>
         <div class="how easy">
           <p><b>こうげき・わざ</b> 相手のいるほうへ自動で出る</p>
-          <p><b>ジャンプ</b> 空中でもう1回とべる</p>
+          <p><b>ジャンプ</b> 空中でもとべる</p>
           <p><b>ガード</b> 立ち止まっていると自動で守る</p>
           <p><b>落ちそうなとき</b> わざで大ジャンプ</p>
         </div>
-        <button id="sound" class="plain" type="button"></button>
+        <dl id="specials"></dl>
+        <button class="home big" type="button">わかった</button>
       </div>
-    </main>
+    </section>
 
     <section id="pause" class="screen">
       <div class="panel">
@@ -72,8 +92,8 @@
         <button id="resume" class="big" type="button">つづける</button>
         <fieldset>
           <legend>そうさ</legend>
-          <label><input type="radio" name="mode2" value="stick" /><span><b>スティック</b>ねらって戦う</span></label>
-          <label><input type="radio" name="mode2" value="easy" /><span><b>かんたん</b>3ボタンで戦う</span></label>
+          <label><input type="radio" name="mode2" value="stick" /><b>スティック</b></label>
+          <label><input type="radio" name="mode2" value="easy" /><b>かんたん</b></label>
         </fieldset>
         <button class="home plain" type="button">やめる</button>
       </div>
@@ -84,8 +104,8 @@
         <h2 id="resultTitle"></h2>
         <p id="resultText"></p>
         <div class="score">
-          <div><canvas class="face" width="96" height="96" aria-hidden="true"></canvas><p>きみ</p><p id="scoreYou"></p></div>
-          <div><canvas class="face" width="96" height="96" aria-hidden="true"></canvas><p>CPU</p><p id="scoreCpu"></p></div>
+          <div><canvas class="face" width="96" height="96" aria-hidden="true"></canvas><p class="who">きみ</p><p id="scoreYou"></p></div>
+          <div><canvas class="face" width="96" height="96" aria-hidden="true"></canvas><p class="who">CPU</p><p id="scoreCpu"></p></div>
         </div>
         <button class="start big" type="button">もう一回</button>
         <button class="home plain" type="button">はじめの画面へ</button>

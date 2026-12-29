@@ -2,8 +2,9 @@ import './style.css'
 import { registerSW } from 'virtual:pwa-register'
 import { createAssist } from './assist'
 import { Controls, type Mode } from './controls'
-import { createCpu } from './cpu'
-import { drawKettle, SKINS, View } from './draw'
+import { createCpu, LEVELS, type Level } from './cpu'
+import { drawTool, skinOf, View } from './draw'
+import { KINDS, type KindName } from './kinds'
 import { createWorld, idle, RULES, step, type World } from './sim'
 import { play, sound, unlock } from './sound'
 
@@ -25,9 +26,12 @@ const store = {
   },
 }
 
-type Screen = 'title' | 'play' | 'pause' | 'result'
+type Screen = 'title' | 'help' | 'play' | 'pause' | 'result'
 let screen: Screen = 'title'
-let world: World = createWorld()
+const NAMES = Object.keys(KINDS) as KindName[]
+const any = () => NAMES[Math.floor(Math.random() * NAMES.length)]
+const demo = () => createWorld([any(), any()])
+let world: World = demo()
 let cpus = [createCpu(0), createCpu(1)]
 let assist = createAssist(0)
 let ending = 0
@@ -41,14 +45,52 @@ function show(next: Screen) {
   controls.clear()
 }
 
-function setMode(mode: Mode) {
-  controls.setMode(mode)
-  store.set('mode', mode)
-  for (const el of document.querySelectorAll<HTMLInputElement>('input[value]')) el.checked = el.value === mode
+/** 選択肢をつくり、選んだものを次に開いたときまで覚えておく */
+function choice<T extends string>(name: string, first: T, valid: readonly string[], changed?: (v: T) => void) {
+  const saved = store.get(name)
+  const state = { value: saved && valid.includes(saved) ? (saved as T) : first }
+  const inputs = [...document.querySelectorAll<HTMLInputElement>(`input[name^=${name}]`)]
+  const apply = (v: T) => {
+    state.value = v
+    store.set(name, v)
+    for (const el of inputs) el.checked = el.value === v
+    changed?.(v)
+  }
+  for (const el of inputs) el.addEventListener('change', () => apply(el.value as T))
+  apply(state.value)
+  return state
 }
-for (const el of document.querySelectorAll<HTMLInputElement>('input[value]'))
-  el.addEventListener('change', () => setMode(el.value as Mode))
-setMode(store.get('mode') === 'easy' ? 'easy' : 'stick')
+
+function face(canvas: HTMLCanvasElement, kind: KindName, who = 0, kinds: [KindName, KindName] = [kind, kind]) {
+  const c = canvas.getContext('2d')!
+  c.setTransform(1, 0, 0, 1, 0, 0)
+  c.clearRect(0, 0, canvas.width, canvas.height)
+  c.translate(50, 91)
+  c.scale(0.76, 0.76)
+  drawTool(c, kind, skinOf(kinds, who), {})
+}
+for (const group of ['you', 'foe']) {
+  const options = group === 'foe' ? [...NAMES, 'random'] : NAMES
+  for (const kind of options) {
+    const k = KINDS[kind as KindName]
+    const label = document.createElement('label')
+    label.innerHTML = `<input type="radio" name="${group}" value="${kind}" />${
+      k ? `<canvas width="100" height="100" aria-hidden="true"></canvas><b>${k.name}</b><small>${k.type}</small>` : '<i aria-hidden="true">？</i><b>おまかせ</b><small>だれが来るか</small>'
+    }`
+    $(group).append(label)
+    if (k) face(label.querySelector('canvas')!, kind as KindName)
+  }
+}
+const you = choice<KindName>('you', 'guren', NAMES, (v) => {
+  const { tool, name, specials } = KINDS[v]
+  $('specials').innerHTML = `<dt>${name}（${tool}）のわざ</dt>${[
+    ['そのまま', specials.steam], ['横', specials.rush], ['上', specials.rise], ['下', specials.burst],
+  ].map(([way, move]) => `<dd>${way}<b>${move}</b></dd>`).join('')}`
+})
+const foe = choice<KindName | 'random'>('foe', 'gougan', [...NAMES, 'random'])
+const level = choice<Level>('level', 'normal', Object.keys(LEVELS))
+choice<Mode>('mode', 'stick', ['stick', 'easy'], (v) => controls.setMode(v))
+const LEVEL_NAMES: Record<Level, string> = { easy: 'よわい', normal: 'ふつう', hard: 'つよい' }
 
 function setSound(on: boolean) {
   sound.on = on
@@ -60,15 +102,20 @@ setSound(store.get('sound') !== 'off')
 
 function start() {
   unlock()
-  world = createWorld()
-  cpus = [createCpu(0), createCpu(1)]
+  world = createWorld([you.value, foe.value === 'random' ? any() : foe.value])
+  cpus = [createCpu(0), createCpu(1, level.value)]
+  const kinds = world.fighters.map((f) => f.kind) as [KindName, KindName]
+  document.querySelectorAll<HTMLCanvasElement>('.face').forEach((el, i) => face(el, kinds[i % 2], i % 2, kinds))
+  document.querySelectorAll('.who').forEach((el, i) => (el.textContent = `${i % 2 ? 'CPU' : 'きみ'} ${KINDS[kinds[i % 2]].name}`))
   assist = createAssist(0)
   ending = 0
   view.reset()
   show('play')
 }
 function home() {
-  world = createWorld()
+  if (screen === 'help') return show('title')
+  world = demo()
+  cpus = [createCpu(0), createCpu(1)]
   view.reset()
   show('title')
 }
@@ -83,12 +130,7 @@ $('resume').addEventListener('click', () => {
 document.addEventListener('visibilitychange', () => document.hidden && pause())
 addEventListener('blur', pause)
 
-for (const [i, el] of document.querySelectorAll<HTMLCanvasElement>('.face').entries()) {
-  const c = el.getContext('2d')!
-  c.translate(48, 88)
-  c.scale(0.82, 0.82)
-  drawKettle(c, SKINS[i % 2], {})
-}
+$('toHelp').addEventListener('click', () => show('help'))
 
 const cards = [...document.querySelectorAll<HTMLElement>('.card')].map((el) => ({
   el,
@@ -144,13 +186,14 @@ function result() {
       : `残り時間 ${clockText(world.time)} で決着`
   $('scoreYou').textContent = `ストック ${Math.max(0, a.stocks)}`
   $('scoreCpu').textContent = `ストック ${Math.max(0, b.stocks)}`
+  $('resultText').textContent += `（CPU：${LEVEL_NAMES[level.value]}）`
   show('result')
 }
 
 function tick() {
-  if (screen === 'title') {
+  if (screen === 'title' || screen === 'help') {
     // タイトルのうしろでは、CPU同士が戦う
-    if (world.phase === 'over') world = createWorld()
+    if (world.phase === 'over') world = demo()
     step(world, [cpus[0](world), cpus[1](world)])
     view.react(world.events)
     return
@@ -175,12 +218,12 @@ function loop(now: number) {
     tick()
     rest -= 1000 / 60
   }
-  view.draw(world, screen === 'pause' || screen === 'result', screen === 'title')
+  view.draw(world, screen === 'pause' || screen === 'result', screen === 'title' || screen === 'help')
   requestAnimationFrame(loop)
 }
 requestAnimationFrame(loop)
 
 document.addEventListener('gesturestart', (e) => e.preventDefault())
 document.querySelectorAll('.rules').forEach((el) => (el.textContent = `${RULES.seconds / 60}分・${RULES.stocks}ストック`))
-if (import.meta.env.DEV) Object.assign(window, { game: () => world, drawKettle, SKINS })
+if (import.meta.env.DEV) Object.assign(window, { game: () => world, drawTool, skinOf })
 registerSW({ immediate: true })
