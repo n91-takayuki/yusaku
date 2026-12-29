@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-title" content="yusaku" />
+    <meta name="theme-color" content="#1f5f5b" />
+    <link rel="icon" href="./icon-192.png" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <title>yusaku</title>
+  </head>
+  <body>
+    <header>
+      <h1>yusaku</h1>
+      <p>開発環境の動作確認</p>
+    </header>
+    <dl>
+      <div><dt>起動のしかた</dt><dd id="mode"></dd></div>
+      <div><dt>オフライン</dt><dd id="offline"></dd></div>
+      <div><dt>最後の入力</dt><dd id="input">まだありません</dd></div>
+      <div><dt>更新日時</dt><dd id="built"></dd></div>
+    </dl>
+    <main>
+      <canvas id="pad" aria-label="指や Apple Pencil で線を書くところ"></canvas>
+      <p id="hint">ここに指や Apple Pencil で線を書いてください</p>
+      <button id="clear" type="button">消す</button>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
