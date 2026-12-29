@@ -14,6 +14,10 @@ const SHADE: Partial<Record<Shape['kind'], string>> = {
   pillar: 'float r = atan(vP.z,vP.x); diffuseColor.a *= (.35+.65*pow(abs(sin(r*7.+vP.y*9.)),3.))*smoothstep(.5,.1,vP.y);',
   spout: 'float r = atan(vP.z,vP.x); diffuseColor.a *= (.45+.55*abs(sin(r*5.+vP.y*4.)))*smoothstep(1.,.3,vP.y);',
   flame: 'diffuseColor.a *= smoothstep(1.,-.6,vP.y); diffuseColor.rgb += vec3(.7)*smoothstep(-.2,-1.,vP.y);',
+  // 広がる輪：外のふちが明るく、内側へ消える
+  ring: 'float r = length(vP.xy); float e = smoothstep(.84,1.,r); diffuseColor.a *= e*e*.95+.04; diffuseColor.rgb += vec3(.5)*smoothstep(.97,1.,r);',
+  // 鬼火の顔：中は透ける炎、ふちと、目と口のまわりだけが強く光る
+  face: 'float r = length(vP.xy*vec2(1.1,.8)); vec2 q = vec2(abs(vP.x)-.34,vP.y-.16); float hole = min(length(q/vec2(.2,.13)),length((vP.xy-vec2(0.,-.42))/vec2(.36,.2))); float lick = .5+.5*sin(vP.x*9.+sin(vP.y*7.)*2.); diffuseColor.a *= clamp(.02+.16*lick+.75*pow(smoothstep(.45,1.15,r),2.)+.8*smoothstep(1.7,1.,hole),0.,1.); diffuseColor.rgb *= .55+.6*smoothstep(1.6,1.,hole);',
   trail: 'diffuseColor.a *= smoothstep(-.5,.5,vP.y);',
 }
 function glow(kind: Shape['kind']) {

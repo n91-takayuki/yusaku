@@ -1,7 +1,7 @@
 # 付喪烈戦
 
 道具おばけが空の上で戦う、オリジナルの2D対戦ゲーム（PWA）。自分 対 CPU、3分3ストック。
-今は試作で、キャラクターは「紅蓮（やかん・炎の大太刀）」「剛巌（石うす・岩の大槌）」「時雨（から傘・水の大弓）」「疾風（扇子・双つの鉄扇）」「幽玄（提灯・妖火の鎖鎌）」、舞台は「夕焼け城」「月夜の湖」「雪の天守」。見た目は 2D と 3D を選べる。絵と音はすべてプログラムで作っている。
+今は試作で、キャラクターは「紅蓮（やかん・炎の大太刀）」「剛巌（石うす・岩の大槌）」「時雨（から傘・水の大弓）」「疾風（扇子・双つの鉄扇）」「幽玄（提灯・妖火の鎖鎌）」、舞台は「夕焼け城」「月夜の湖」「雪の天守」。見た目は 2D と 3D を選べる。形・動き・音はすべてプログラムで作り、3D の質感にだけ CC0 の画像を使っている（出典は下）。
 
 ## 改良するときに見るファイル
 | ファイル | 内容 |
@@ -16,7 +16,11 @@
 | `src/stages.ts` / `src/scenery.ts` | 舞台の足場 / 舞台の色 |
 | `src/sim3.ts` / `src/cpu3.ts` | 3D（背中越し視点）のルール / CPU |
 | `src/balance.ts` | 3D の試合の流れと相性を、CPU 同士の試合で数える |
-| `src/model3d.ts` / `src/world3d.ts` / `src/fx3d.ts` | 3D のキャラ / 舞台とカメラ / 技の光 |
+| `src/world3d.ts` / `src/neon3d.ts` | 3D の進行とカメラ / 3つの舞台の景色 |
+| `src/guren3d.ts` `src/gougan3d.ts` `src/shigure3d.ts` `src/hayate3d.ts` `src/yugen3d.ts` | 3D のキャラ5体の体と武器 |
+| `src/rig3d.ts` / `src/cast3d.ts` | 5体共通の動かし方 / 名前から体を選ぶ |
+| `src/look3d.ts` | 3D の質感、傷とひび割れ、にじむ光の仕上げ |
+| `src/fx3d.ts` / `src/blaze3d.ts` / `src/shots3d.ts` | 技の光 / 炎・煙・火花 / 飛び道具と奥義の形 |
 | `src/ownsong.ts` | 自分の曲を端末の中で流す |
 | `src/draw.ts` | 屋根、背景、技と奥義の演出 |
 | `src/triumph3d.ts` / `src/show.ts` | 3D の勝利・敗北の画面 / その時刻 |
@@ -24,6 +28,18 @@
 | `src/battle.ts` / `src/orchestra.ts` | 戦闘曲 / 楽器と、ほかの曲 |
 
 PC では、矢印キー / WASD で移動、スペースでジャンプ、J でこうげき、K でわざ、L でガード、O で回避、I で奥義、U で注目（3D）。
+
+## 素材の出典
+`src/tex/` の画像は、すべて [ambientCG](https://ambientcg.com/) の素材（CC0 1.0）を縮めて色などをまとめ直したもの。
+
+| ファイル | 元の素材 |
+| --- | --- |
+| `armor_*` | PaintedMetal004、PaintedMetal006 |
+| `steel_*` / `blade_*` / `rust_*` | Metal046B / Metal054B / Metal022 |
+| `cloth_*` | Fabric045 |
+| `plate_*` / `wave_*` | MetalPlates013 / CorrugatedSteel009 |
+| `road_*` / `wall_*` | Asphalt026C / Concrete042A |
+| `dirt` | SurfaceImperfections017、Fingerprints002、Asphalt026C |
 
 ## 公開の設定（最初に1回）
 1. Settings → Pages → Build and deployment → Source を **GitHub Actions** にする
