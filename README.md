@@ -15,6 +15,7 @@
 | `src/warriors.ts` | キャラと武器の絵、武器の振り方 |
 | `src/stages.ts` / `src/scenery.ts` | 舞台の足場 / 舞台の色 |
 | `src/sim3.ts` / `src/cpu3.ts` | 3D（背中越し視点）のルール / CPU |
+| `src/balance.ts` | 3D の試合の流れと相性を、CPU 同士の試合で数える |
 | `src/model3d.ts` / `src/world3d.ts` / `src/fx3d.ts` | 3D のキャラ / 舞台とカメラ / 技の光 |
 | `src/ownsong.ts` | 自分の曲を端末の中で流す |
 | `src/draw.ts` | 屋根、背景、技と奥義の演出 |

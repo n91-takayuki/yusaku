@@ -188,16 +188,36 @@ c = min(c, vec3(9.)); float l = max(c.r,max(c.g,c.b)); gl_FragColor = vec4(c*smo
 void main(){ vec3 c = texture2D(map,u).rgb*.227; c += (texture2D(map,u+dir*1.385).rgb+texture2D(map,u-dir*1.385).rgb)*.316; c += (texture2D(map,u+dir*3.23).rgb+texture2D(map,u-dir*3.23).rgb)*.0703; gl_FragColor = vec4(c,1.); }`,
   })
   private last = new T.ShaderMaterial({
-    depthTest: false, uniforms: { map: { value: null }, near: { value: null }, far: { value: null }, glow: { value: 1 }, grey: { value: 0 } }, vertexShader: VERT,
-    fragmentShader: `uniform sampler2D map, near, far; uniform float glow, grey; varying vec2 u;
-vec3 film(vec3 x){ return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.); }
-void main(){ vec3 c = texture2D(map,u).rgb; if(glow>0.) c += (texture2D(near,u).rgb*.75+texture2D(far,u).rgb*.9)*glow;
-c = film(c*.82); float v = length((u-.5)*vec2(1.05,1.)); c *= 1. - smoothstep(.42,.86,v)*.42;
-c = mix(c, vec3(dot(c,vec3(.3,.59,.11)))*vec3(.82,.92,1.1), grey);
+    depthTest: false, uniforms: { map: { value: null }, near: { value: null }, far: { value: null }, glow: { value: 1 }, grey: { value: 0 }, waves: { value: [0, 1, 2].map(() => new T.Vector4()) }, shatter: { value: new T.Vector4() }, tint: { value: new T.Vector4() }, ratio: { value: 1 } }, vertexShader: VERT,
+    fragmentShader: `uniform sampler2D map, near, far; uniform float glow, grey, ratio; uniform vec4 waves[3], shatter, tint; varying vec2 u;
+float hash(vec2 p){ return fract(sin(dot(p,vec2(12.98,78.23)))*43758.5); }
+// 色あいを保ったまま、明るすぎる所だけをなだらかに抑える
+vec3 film(vec3 x){ float m = max(x.r,max(x.g,x.b)); float k = m < .72 ? m : .72+.28*(1.-exp(-(m-.72)/.55)); vec3 c = x*(k/max(m,1e-4)); return mix(c, vec3(k), clamp((m-1.6)*.16,0.,.55)); }
+void main(){ vec2 p = u; float line = 0.;
+for (int i=0;i<3;i++) { vec4 w = waves[i]; if (w.w > 0.) { vec2 d = (u-w.xy)*vec2(ratio,1.); float l = length(d); float e = (l-w.z)/(.03+w.z*.16); p -= d/max(l,.001)/vec2(ratio,1.)*exp(-e*e)*w.w*(e*.5+.5); } }
+if (shatter.z > 0.) { vec2 d = (u-shatter.xy)*vec2(ratio,1.); float l = length(d), a = atan(d.y,d.x)/6.2832*13.+hash(vec2(3.,1.))*.5; float ring = l*5.5+sin(a*2.7)*.35; vec2 cell = vec2(floor(a),floor(ring));
+float h = hash(cell); float on = step(l, shatter.z*1.7); vec2 off = vec2(h-.5, hash(cell+7.)-.5); p += off*.055*on*shatter.w; float ea = min(fract(a),1.-fract(a))*l*.5, er = min(fract(ring),1.-fract(ring))*.18;
+line = (smoothstep(.0042,.0,min(ea,er)) + (h-.5)*.16)*on*shatter.w; }
+vec3 c = texture2D(map,p).rgb; if(glow>0.) c += (texture2D(near,p).rgb*.6+texture2D(far,p).rgb*.8)*glow;
+c = mix(c, c*tint.rgb, tint.a); c = film(c*.95); float v = length((u-.5)*vec2(1.05,1.)); c *= 1. - smoothstep(.46,.9,v)*.36;
+c = mix(c, vec3(dot(c,vec3(.3,.59,.11)))*vec3(.82,.92,1.1), grey); c = clamp(c + line*vec3(.9,.95,1.), 0., 1.);
 gl_FragColor = vec4(c,1.);
 #include <colorspace_fragment>
 }`,
   })
+
+  /** 景色をゆがませる輪。画面の位置（0〜1）と大きさ */
+  wave(i: number, x: number, y: number, r: number, power: number) {
+    ;(this.last.uniforms.waves.value as T.Vector4[])[i].set(x, y, r, power)
+  }
+  /** 画面が割れる。grow はひびの広がり、power は強さ */
+  shatter(x: number, y: number, grow: number, power: number) {
+    ;(this.last.uniforms.shatter.value as T.Vector4).set(x, y, power > 0 ? grow : 0, power)
+  }
+  /** 奥義のあいだ、景色全体の色を変える */
+  tint(c: T.Color, power: number) {
+    ;(this.last.uniforms.tint.value as T.Vector4).set(c.r, c.g, c.b, power)
+  }
 
   constructor() {
     const make = (samples = 0) => new T.WebGLRenderTarget(4, 4, { type: T.HalfFloatType, samples, depthBuffer: samples > 0 })
@@ -209,6 +229,7 @@ gl_FragColor = vec4(c,1.);
   }
   size(w: number, h: number) {
     this.full.setSize(w, h)
+    this.last.uniforms.ratio.value = w / h
     for (const t of [this.a, this.b]) t.setSize(Math.max(4, w >> 2), Math.max(4, h >> 2))
     for (const t of [this.c, this.d]) t.setSize(Math.max(4, w >> 4), Math.max(4, h >> 4))
   }

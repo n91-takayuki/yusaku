@@ -65,11 +65,19 @@
         </fieldset>
         </div>
         <p id="lookNote" role="status"></p>
+        <div class="pair last">
         <fieldset>
           <legend>そうさ</legend>
           <label><input type="radio" name="mode" value="stick" /><b>スティック</b></label>
           <label><input type="radio" name="mode" value="easy" /><b>かんたん</b></label>
         </fieldset>
+        <fieldset class="levels only3">
+          <legend>視点（3D）</legend>
+          <label><input type="radio" name="sight" value="near" /><b>近い</b></label>
+          <label><input type="radio" name="sight" value="mid" /><b>ふつう</b></label>
+          <label><input type="radio" name="sight" value="far" /><b>遠い</b></label>
+        </fieldset>
+        </div>
         <button class="start big" type="button">たたかう</button>
         <div class="row">
           <button id="toHelp" class="plain" type="button">あそびかた・曲</button>
@@ -119,6 +127,12 @@
           <legend>そうさ</legend>
           <label><input type="radio" name="mode2" value="stick" /><b>スティック</b></label>
           <label><input type="radio" name="mode2" value="easy" /><b>かんたん</b></label>
+        </fieldset>
+        <fieldset class="levels only3">
+          <legend>視点（3D）</legend>
+          <label><input type="radio" name="sight2" value="near" /><b>近い</b></label>
+          <label><input type="radio" name="sight2" value="mid" /><b>ふつう</b></label>
+          <label><input type="radio" name="sight2" value="far" /><b>遠い</b></label>
         </fieldset>
         <div class="row two">
           <button data-toggle="music" class="plain" type="button"></button>

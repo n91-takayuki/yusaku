@@ -303,6 +303,10 @@ body {
   color: #a81c22;
 }
 
+body:not(.solid) .last {
+  grid-template-columns: 1fr;
+}
+
 body:not(.solid) [data-button='lock'],
 body:not(.solid) .only3,
 .solid .only2 {
@@ -765,4 +769,10 @@ body:has(#title [name='mode'][value='easy']:checked) .how.easy {
   #help .panel > :is(h2, .big) {
     grid-column: 1 / -1;
   }
+}
+
+.last label {
+  padding-inline: 2px;
+  font-size: 0.86em;
+  white-space: nowrap;
 }

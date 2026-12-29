@@ -138,8 +138,12 @@ export function set(f: Fighter, state: State, length = 0) {
   f.length = length
 }
 
-/** 技のダメージの倍率。画面には、さらに100倍した数字を出す */
-export const POWER = 1.7
+/** 技のダメージの倍率 */
+export const POWER = 1.55
+/** 奥義ゲージのたまり方。当てたとき / 当てられたとき（ダメージ1あたり） */
+export const GAIN = { hit: 0.72, hurt: 0.14 }
+/** 奥義だけの威力と飛ばす力の倍率。当たっても、それだけでは決まらない強さにする */
+export const ULT = { damage: 0.72, launch: 0.62 }
 /** 焔纏いの間の強さ */
 export const BLAZE = 1.4
 
@@ -565,13 +569,13 @@ function strike(w: World, who: number, m: Move, power: number, dir: number, x: n
     if (f.shield <= 0) breakShield(w, who)
     return
   }
-  const dealt = damage * POWER * (w.fighters[1 - who].blaze > 0 ? BLAZE : 1)
+  const dealt = damage * POWER * (m.free ? ULT.damage : 1) * (w.fighters[1 - who].blaze > 0 ? BLAZE : 1)
   f.damage = Math.min(999, f.damage + dealt)
   // 当てても、当てられてもたまる。奥義自体ではたまらない
   const from = w.fighters[1 - who]
-  if (!m.free) from.gauge = Math.min(100, from.gauge + damage * 0.95)
-  f.gauge = Math.min(100, f.gauge + damage * 0.7)
-  const speed = (launchSpeed(m.kb, m.grow, f.damage, power) * 2) / (1 + KINDS[f.kind].weight)
+  if (!m.free) from.gauge = Math.min(100, from.gauge + damage * GAIN.hit)
+  f.gauge = Math.min(100, f.gauge + damage * GAIN.hurt)
+  const speed = ((launchSpeed(m.kb, m.grow, f.damage, power) * 2) / (1 + KINDS[f.kind].weight)) * (m.free && m.grow > 0 ? ULT.launch : 1)
   let angle = (m.angle * Math.PI) / 180
   if (angle < 0 && f.ground) angle = -angle // 床の上で下に打たれたら、上へはねる
   f.vx = Math.cos(angle) * speed * dir

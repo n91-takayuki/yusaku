@@ -9,8 +9,7 @@ import type { World3 } from './sim3'
 import type { Body, World3D } from './world3d'
 
 const TAU = Math.PI * 2
-/** 威力を100倍して見せる。3桁ごとに区切る */
-export const bigNumber = (damage: number) => Math.round(damage * 100).toLocaleString('ja-JP')
+export const percent = (damage: number) => `${Math.floor(damage)}%`
 const MARKS: Record<KindName, string> = { guren: '焦', gougan: '砕', shigure: '閃', hayate: '嵐', yugen: '幻' }
 const i2 = (n: number) => n % 2 === 0
 const TAGS = ['きみ', 'CPU']
@@ -171,7 +170,7 @@ export class View {
       if (e.type === 'dodge') this.burst(e.x, e.y - 20, 6, 3, '#e6f4ff', 'puff', 8)
       if (e.type === 'hit') {
         const { glow } = skinOf(this.kinds, 1 - e.who)
-        this.pops.push({ x: e.x, y: e.y - 40, z: e.z ?? 0, dx: (Math.random() - 0.5) * 3, text: bigNumber(e.damage), size: 30 + Math.min(70, e.damage * 1.7), life: 52, color: e.damage > 18 ? '#ffe14a' : glow })
+        this.pops.push({ x: e.x, y: e.y - 40, z: e.z ?? 0, dx: (Math.random() - 0.5) * 3, text: String(Math.max(1, Math.round(e.damage))), size: 26 + Math.min(44, e.damage * 2), life: 52, color: e.damage > 11 ? '#ffe14a' : glow })
         const strong = Math.min(1, e.speed / 24)
         // 強く当たるほど、光の筋と輪が増える
         this.burst(e.x, e.y, 10 + Math.round(strong * 30), 9 + strong * 16, glow, 'spark', 9 + strong * 8)
@@ -278,7 +277,7 @@ export class View {
     c.fillText(label, top.x, top.y)
     if (this.solid!.lock) {
       // 注目：四つのかぎ形が、相手を囲んで回る
-      const r = Math.max(30, 74 * at.scale)
+      const r = Math.max(34, 74 * at.scale)
       c.save()
       c.translate(at.x, at.y)
       c.rotate(this.frame / 70)

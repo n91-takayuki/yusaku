@@ -1,5 +1,6 @@
 // 3D の舞台と、背中越しのカメラ。ルールは sim3.ts、武者は model3d.ts、光は fx3d.ts
 import * as T from 'three'
+import { Blaze } from './blaze3d'
 import { Effects } from './fx3d'
 import { KINDS, move, type KindName } from './kinds'
 import { Finish, reflection, rim } from './look3d'
@@ -36,8 +37,19 @@ export class World3D {
   private set = new T.Group() // 舞台
   private weather?: T.Points
   readonly fx = new Effects()
+  private blaze?: Blaze
+  /** 景色をゆがませる衝撃波 */
+  private waves: { x: number; y: number; z: number; t: number; max: number; size: number; power: number }[] = []
+  /** 撃破の流れ。スロー → 大爆発 → 画面のひび割れ */
+  private fall?: { x: number; y: number; z: number; t: number }
+  /** 強い一撃で、カメラがぐっと寄る量 */
+  private punch = 0
   /** カメラの向き。スティックの「奥」がこの向きになる */
   yaw = 0
+  /** 画面から出そうなときに、よけいに引く距離 */
+  private pull = 0
+  /** 視点の遠さ。設定で選ぶ */
+  range: 'near' | 'mid' | 'far' = 'far'
   /** 相手に注目しているか */
   lock = true
   private pitch = 0.3
@@ -70,10 +82,10 @@ export class World3D {
     this.sun.position.set(-420, 900, 620)
     this.sun.castShadow = true
     this.sun.shadow.mapSize.set(1536, 1536)
-    Object.assign(this.sun.shadow.camera, { left: -800, right: 800, top: 800, bottom: -800, near: 100, far: 2600 })
+    Object.assign(this.sun.shadow.camera, { left: -950, right: 950, top: 950, bottom: -950, near: 100, far: 2600 })
     this.sun.shadow.bias = -0.002
     this.sun.shadow.normalBias = 3
-    this.scene.add(this.sun, this.fill, this.set, this.fx.root)
+    this.scene.add(this.sun, this.sun.target, this.fill, this.set, this.fx.root)
     new ResizeObserver(() => this.resize()).observe(canvas)
     this.resize()
   }
@@ -101,6 +113,7 @@ export class World3D {
     this.shadows = []
     if (this.fine) {
       this.finish ??= new Finish()
+      if (!this.blaze) this.scene.add((this.blaze = new Blaze()).root)
       this.env ??= reflection(this.gl, SCENERY.dusk.sky, '#ffd9a0')
       this.scene.environment = this.env
       this.scene.environmentIntensity = 0.75
@@ -112,6 +125,7 @@ export class World3D {
       this.scene.environment = null
       this.sun.position.set(-420, 900, 620)
     }
+    if (this.blaze) this.blaze.root.visible = this.fine
     this.fx.heat = this.fine ? 1.9 : 1
     finely(this.fine, () => this.scenery(stage, w))
   }
@@ -227,7 +241,7 @@ export class World3D {
           cap.position.y = 22
           house.add(cap)
         }
-        place(house, i * 2.399, 1500 + Math.sqrt(i / 74) * 4600, -780 + ((i * 13) % 7) * 34)
+        place(house, i * 2.399, 2100 + Math.sqrt(i / 74) * 4400, -780 + ((i * 13) % 7) * 34)
       }
       place(tower(5, 640), 0.42, 3300, -500)
       place(tower(3, 460), 2.7, 2600, -560)
@@ -246,13 +260,13 @@ export class World3D {
     if (stage !== 'snow') {
       // 床板のすじと、中央の紋
       const line = toon(t.tileLight, 0, 'stone', 6)
-      for (let i = -9; i <= 9; i++) {
+      for (let i = -15; i <= 15; i++) {
         const rib = flat(new T.Mesh(new T.BoxGeometry(5, 3, wide - 40), line))
         rib.position.set(i * 54, 0.2, 0)
         s.add(rib)
       }
     } else s.add(flat(solid(block(wide + 26, 12, wide + 26), toon('#ffffff', 0.1), 0, -5.5)))
-    for (const [r1, r2] of [[196, 208], [150, 156]]) {
+    for (const [r1, r2] of [[300, 314], [240, 247]]) {
       const crest = new T.Mesh(new T.RingGeometry(r1, r2, 64), new T.MeshBasicMaterial({ color: t.lamp, transparent: true, opacity: 0.8 }))
       crest.rotation.x = -Math.PI / 2
       crest.position.y = 2.6
@@ -268,9 +282,9 @@ export class World3D {
       const eave = new T.Group()
       const tube = new T.CylinderGeometry(14, 14, 60, 10)
       tube.rotateX(Math.PI / 2)
-      const many = new T.InstancedMesh(tube, toon(t.tileLight, 0, 'stone'), 26)
+      const many = new T.InstancedMesh(tube, toon(t.tileLight, 0, 'stone'), 41)
       const m4 = new T.Matrix4()
-      for (let k = 0; k < 26; k++) many.setMatrixAt(k, m4.makeTranslation((k - 12.5) * 41, -60, ARENA + 6))
+      for (let k = 0; k < 41; k++) many.setMatrixAt(k, m4.makeTranslation((k - 20) * 41, -60, ARENA + 6))
       eave.add(many)
       eave.rotation.y = a
       s.add(eave)
@@ -308,7 +322,7 @@ export class World3D {
     if (stage !== 'dusk') {
       const n = stage === 'snow' ? 700 : 130
       const at = new Float32Array(n * 3)
-      for (let i = 0; i < n; i++) at.set([(((i * 0.618) % 1) - 0.5) * 2600, ((i * 0.377) % 1) * 1200 - 200, (((i * 0.271) % 1) - 0.5) * 2600], i * 3)
+      for (let i = 0; i < n; i++) at.set([(((i * 0.618) % 1) - 0.5) * 3400, ((i * 0.377) % 1) * 1200 - 200, (((i * 0.271) % 1) - 0.5) * 3400], i * 3)
       const geo = new T.BufferGeometry()
       geo.setAttribute('position', new T.BufferAttribute(at, 3))
       this.weather = new T.Points(geo, new T.PointsMaterial({ color: stage === 'snow' ? '#fff' : '#d8ff8a', size: 9, transparent: true, opacity: 0.9, fog: false }))
@@ -635,6 +649,21 @@ export class World3D {
       d.bones[2].setMatrixAt(k, mat.makeScale(r * 0.7, k % 2 ? r * 0.001 : r, r * 0.7).setPosition(v.x, v.y + r * 1.25, v.z))
     }
     for (const b of d.bones) b.instanceMatrix.needsUpdate = true
+    const soft = this.fine && this.blaze
+    for (const b of d.bones) b.visible = !soft
+    if (soft) {
+      // 竜の体は、玉を並べず、渦を巻く炎で描く
+      d.o.updateMatrixWorld()
+      const v2 = new T.Vector3()
+      for (let k = 0; k < 15; k++) {
+        const u = lead - Math.random() ** 1.2 * 0.8
+        if (u < 0) continue
+        const r = (76 - (lead - u) * 62) * Math.min(1, (1.25 - p) * 5)
+        at(u, v2).applyMatrix4(d.o.matrixWorld)
+        soft.puff('fire', v2.x + (Math.random() - 0.5) * r, v2.y + (Math.random() - 0.5) * r, v2.z + (Math.random() - 0.5) * r, (Math.random() - 0.5) * 3, 1, (Math.random() - 0.5) * 3, r * (0.75 + Math.random() * 0.4), 13 + Math.random() * 8, '#fff', -0.04, 0.004)
+        if (k < 2) soft.puff('spark', v2.x, v2.y, v2.z, (Math.random() - 0.5) * 18, Math.random() * 12, (Math.random() - 0.5) * 18, 6, 30, '#ffb45a', 0.3)
+      }
+    }
     const before = new T.Vector3()
     at(Math.max(0.001, lead), v)
     at(Math.max(0, lead - 0.03), before)
@@ -645,37 +674,57 @@ export class World3D {
     d.o.getObjectByName('light')!.position.copy(v)
   }
 
-  /** 背中越しのカメラ。注目中は、いつも相手が画面の奥に見えるように回り込む */
+  /** 背中越しのカメラ。2人が離れると自動で引き、いつも両方が画面に入るようにする */
   private chase(w: World3, still: boolean) {
     const [me, foe] = w.fighters
+    const upright = this.h > this.w
     if (me.state !== 'gone' && !still) {
-      const there = foe.state !== 'gone' && Math.hypot(foe.x, foe.z) < 1100
+      const there = foe.state !== 'gone'
       const d = Math.hypot(foe.x - me.x, foe.z - me.z)
-      if (this.lock && there && d > 40) {
+      const watch = this.lock && there
+      const view = { near: { back: 400, pitch: 0.36 }, mid: { back: 500, pitch: 0.44 }, far: { back: 610, pitch: 0.52 } }[this.range]
+      if (watch && d > 60) {
         const to = Math.atan2(foe.x - me.x, foe.z - me.z)
-        this.yaw += Math.atan2(Math.sin(to - this.yaw), Math.cos(to - this.yaw)) * 0.085
-        this.pitch += ((this.fine ? 0.44 : 0.27) - this.pitch) * 0.06
+        this.yaw += Math.atan2(Math.sin(to - this.yaw), Math.cos(to - this.yaw)) * 0.075
+        this.pitch += (view.pitch - this.pitch) * 0.06
       }
-      const back = this.fine ? (this.w > this.h ? 250 : 350) + Math.min(330, d * 0.42) : (this.w > this.h ? 330 : 430) + Math.min(110, d * 0.12)
+      // 高さの差が大きいときも、上下に入りきるように引く
+      const apart = watch ? Math.min(460, d * 0.26 + Math.abs(foe.y - me.y) * 0.5) : 0
+      const back = (view.back + apart + this.pull) * (upright ? 1.28 : 1)
       const [s, c] = [Math.sin(this.yaw), Math.cos(this.yaw)]
       const flat = back * Math.cos(this.pitch)
       // 少し右にずらして、自分の背中で相手が隠れないようにする
-      const x = me.x - s * flat - c * 58
-      const z = me.z - c * flat + s * 58
-      const y = Math.max(40, -me.y) * 0.85 + 74 + back * Math.sin(this.pitch)
-      this.eye.lerp(new T.Vector3(x, y, z), 0.16)
-      const share = this.lock && there ? 0.36 : 0
-      const ahead = this.lock && there ? 0 : 260
-      this.look.lerp(new T.Vector3(me.x + (foe.x - me.x) * share + s * ahead, -me.y * (1 - share) - foe.y * share + 62, me.z + (foe.z - me.z) * share + c * ahead), 0.18)
+      const x = me.x - s * flat - c * 52
+      const z = me.z - c * flat + s * 52
+      const y = Math.max(-120, -me.y) * 0.8 + 70 + back * Math.sin(this.pitch)
+      this.eye.lerp(new T.Vector3(x, y, z), 0.13)
+      const share = watch ? 0.42 : 0
+      const ahead = watch ? 0 : 200
+      this.look.lerp(new T.Vector3(me.x + (foe.x - me.x) * share + s * ahead, -me.y * (1 - share) - foe.y * share + 46, me.z + (foe.z - me.z) * share + c * ahead), 0.15)
+      // はみ出しそうなら、すこしずつ引く。それでも間に合わないほど速く飛ばされたら、その場で引く
+      const fov = upright ? 66 : FOV
+      this.point(fov, 0)
+      const room = Math.max(this.reach(me), watch ? this.reach(foe) : 0)
+      this.pull = Math.max(0, Math.min(1700, this.pull + (room > 0.8 ? 14 + (room - 0.8) * 90 : room < 0.68 ? -7 : 0)))
+      for (let n = 0; n < 24 && Math.max(this.reach(me), watch ? this.reach(foe) : 0) > 0.93; n++) {
+        const away = this.eye.clone().sub(this.look).normalize()
+        this.eye.addScaledVector(away, 60)
+        this.point(fov, 0)
+      }
     }
     // 台がカメラと自分の間に入ったら、透かして見えるようにする
     for (const top of this.tops) {
-      let hidden = false
-      for (let i = 0; i <= 6 && !hidden; i++) {
-        const k = i / 6
-        const [x, y, z] = [this.eye.x + (me.x - this.eye.x) * k, this.eye.y + (60 - me.y - this.eye.y) * k, this.eye.z + (me.z - this.eye.z) * k]
-        hidden = Math.abs(x - top.x) < top.half + 46 && Math.abs(z - top.z) < top.half + 46 && y < top.y + 70 && me.y > -top.y - 20
-      }
+      // 手前から2人へ向かう線の近くにある台は、画面をふさぐので透かす。上に乗っている台は残す
+      const hidden = [me, foe].some((f) => {
+        if (f.state === 'gone') return false
+        const [dx, dz] = [f.x - this.eye.x, f.z - this.eye.z]
+        const size = Math.hypot(dx, dz) || 1
+        const along = ((top.x - this.eye.x) * dx + (top.z - this.eye.z) * dz) / size
+        const aside = Math.abs((top.x - this.eye.x) * dz - (top.z - this.eye.z) * dx) / size
+        if (along < -top.half || along > size + (f === me ? 0 : -40) || aside > top.half * 1.2 + (f === me ? 70 : 20)) return false
+        const sight = this.eye.y + (60 - f.y - this.eye.y) * Math.max(0, Math.min(1, along / size))
+        return f.y > -top.y - 20 && (sight < top.y + 90 || (f === me && along < size * 0.75))
+      })
       for (const m of top.m) m.opacity += ((hidden ? 0.16 : 1) - m.opacity) * 0.2
       // 透けている間は、輪郭線も消す
       top.o.traverse((o) => {
@@ -683,7 +732,19 @@ export class World3D {
         if (mesh.material instanceof T.ShaderMaterial) mesh.visible = top.m[0].opacity > 0.7
       })
     }
-    this.point(this.w > this.h ? FOV : 66, 0)
+    const wide = this.w > this.h ? FOV : 66
+    this.point(wide, 0)
+    if (this.punch > 0 && !this.calm.matches) {
+      // 強い一撃で寄る。2人がはみ出さない所までにする
+      const far = Math.max(this.reach(me), foe.state === 'gone' ? 0 : this.reach(foe))
+      this.point(wide * Math.max(1 - this.punch * 0.2, Math.min(1, far / 0.9)), 0)
+    }
+  }
+
+  /** 画面の真ん中から、どれだけ端に寄って見えるか。1 で画面の端 */
+  private reach(f: Fighter3) {
+    const v = new T.Vector3(f.x, 45 - f.y, f.z).project(this.camera)
+    return v.z > 1 ? 9 : Math.max(Math.abs(v.x), Math.abs(v.y))
   }
 
   private point(fov: number, shift: number) {
@@ -709,10 +770,15 @@ export class World3D {
   home(w: World3) {
     const [me, foe] = w.fighters
     this.lock = true
+    this.pull = 0
     this.yaw = Math.atan2(foe.x - me.x, foe.z - me.z)
-    this.eye.set(me.x - Math.sin(this.yaw) * 700, 420, me.z - Math.cos(this.yaw) * 700)
+    this.eye.set(me.x - Math.sin(this.yaw) * 1100, 760, me.z - Math.cos(this.yaw) * 1100)
     this.look.set(0, 60, 0)
     this.fx.clear()
+    this.blaze?.clear()
+    this.waves = []
+    this.fall = undefined
+    this.punch = 0
   }
 
   /** 舞台の位置を、画面の位置に直す */
@@ -721,6 +787,103 @@ export class World3D {
     const far = v.distanceTo(this.camera.position)
     v.project(this.camera)
     return { x: ((v.x + 1) / 2) * this.w, y: ((1 - v.y) / 2) * this.h, front: v.z < 1, scale: 420 / Math.max(120, far) }
+  }
+
+  private wave(x: number, y: number, z: number, size: number, power: number, max = 26) {
+    this.waves.push({ x, y, z, t: 0, max, size, power })
+    if (this.waves.length > 3) this.waves.shift()
+  }
+
+  /** 紅蓮の炎。当たった強さに合わせて、火の玉・火花・煙・焦げ跡を出す。使ったら true */
+  private burn(e: GameEvent, w: World3): boolean {
+    const b = this.blaze
+    if (!this.fine || !b || !('x' in e)) return false
+    const [x, y, z] = [e.x, -e.y, e.z ?? 0]
+    const { fx } = this
+    const embers = ['#ffb45a', '#ff7a2a', '#ffe0a0']
+    const floor = Math.abs(x) < ARENA && Math.abs(z) < ARENA && y > -40
+    if (e.type === 'hit') {
+      if (w.fighters[1 - e.who].kind !== 'guren') return false
+      const k = Math.min(1, e.speed / 30)
+      b.sparks(x, y, z, 16 + Math.round(k * 60), 9 + k * 24, embers, 4 + k * 4)
+      b.boom(x, y, z, 4 + Math.round(k * 16), 46 + k * 95, 3 + k * 9, 0.3)
+      if (k > 0.3) {
+        this.wave(x, y, z, 190 + k * 420, 0.02 + k * 0.05)
+        if (floor && y < 190) b.scorch(x, z, 90 + k * 170, k > 0.6)
+        for (let i = 0; i < 8 + k * 14; i++) {
+          const a = Math.random() * 6.28
+          b.puff('dust', x + Math.cos(a) * 40, 10, z + Math.sin(a) * 40, Math.cos(a) * (5 + k * 9), 1 + Math.random() * 2, Math.sin(a) * (5 + k * 9), 36 + k * 34, 34 + Math.random() * 26, '#8a6a58', 0, 0.016)
+        }
+      }
+      this.punch = Math.max(this.punch, k > 0.3 ? k : 0)
+      fx.flash(x, y + 60, z, '#ff8a3a', 5 + k * 13)
+      this.shake = Math.max(this.shake, 4 + k * 22)
+      return true
+    }
+    if (e.type === 'finish') {
+      if (w.fighters[1 - e.who].kind !== 'guren') return false
+      b.boom(x, Math.max(40, y), z, 90, 210, 26, 0.45)
+      b.sparks(x, y, z, 170, 46, embers, 8)
+      if (floor) b.scorch(x, z, 430, true, 420)
+      this.wave(x, y, z, 1300, 0.11, 40)
+      this.punch = 1
+      fx.flash(x, 160, z, '#ff8a3a', 26)
+      this.shake = 60
+      return true
+    }
+    if (e.type === 'ko') {
+      if (w.fighters[1 - e.who].kind !== 'guren') return false
+      const s = Math.max(1, Math.hypot(x, z) / 1250)
+      this.fall = { x: x / s, y: Math.max(-60, Math.min(700, y)), z: z / s, t: 0 }
+      b.sparks(this.fall.x, this.fall.y, this.fall.z, 40, 22, embers, 8)
+      return true
+    }
+    if (e.type === 'land' || e.type === 'jump') {
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * 6.28 + Math.random()
+        b.puff('dust', x, y + 8, z, Math.cos(a) * 3.6, 0.6, Math.sin(a) * 3.6, 18, 22, '#a08878', 0, 0.02)
+      }
+      return true
+    }
+    if (e.type === 'block' || e.type === 'armor' || e.type === 'break') {
+      b.sparks(x, y, z, e.type === 'break' ? 60 : 18, e.type === 'break' ? 22 : 12, ['#bfe4ff', '#ffffff'], 5)
+      return true
+    }
+    return false
+  }
+
+  /** 撃破の流れと、衝撃波を進める */
+  private drama() {
+    const [b, end, f] = [this.blaze, this.finish, this.fall]
+    if (!b || !end) return
+    if (f) {
+      f.t++
+      const at = this.spot(f.x, -f.y, f.z)
+      const [u, v] = [Math.max(0.08, Math.min(0.92, at.x / this.w)), Math.max(0.1, Math.min(0.9, 1 - at.y / this.h))]
+      if (f.t === 16) {
+        // 大爆発
+        b.boom(f.x, f.y, f.z, 130, 420, 34, 0.5)
+        b.sparks(f.x, f.y, f.z, 220, 62, ['#ffb45a', '#ffe0a0', '#ff6a2a'], 13)
+        this.wave(f.x, f.y, f.z, 2200, 0.13, 44)
+        this.fx.flash(f.x * 0.7, 260, f.z * 0.7, '#ff8a3a', 30)
+        this.shake = 64
+      }
+      // ひび割れは、爆発のあとに走って、すっと消える
+      const k = f.t - 30
+      end.shatter(u, v, Math.min(1.2, k / 7), k > 0 ? Math.min(1, (74 - k) / 26) : 0)
+      if (k > 74) this.fall = undefined
+    } else end.shatter(0, 0, 0, 0)
+    this.waves = this.waves.filter((s) => s.t++ < s.max)
+    for (let i = 0; i < 3; i++) {
+      const s = this.waves[i]
+      if (!s) {
+        end.wave(i, 0, 0, 0, 0)
+        continue
+      }
+      const at = this.spot(s.x, -s.y, s.z)
+      const k = s.t / s.max
+      end.wave(i, at.x / this.w, 1 - at.y / this.h, ((1 - (1 - k) ** 2) * s.size * at.scale) / this.h * 1.6, at.front ? s.power * (1 - k) : 0)
+    }
   }
 
   /** ルール側で起きたことを、立体の光にする */
@@ -732,6 +895,7 @@ export class World3D {
         if (e.type === 'ult') this.shake = 40
         continue
       }
+      if (this.burn(e, w)) continue
       const [x, y, z] = [e.x, -e.y, e.z ?? 0]
       const by = skinOf(kinds, 'who' in e ? 1 - e.who : 0)
       const own = skinOf(kinds, 'who' in e ? e.who : 0)
@@ -759,7 +923,7 @@ export class World3D {
         fx.flash(x, 160, z, by.glow, 22)
         this.shake = 74
       } else if (e.type === 'ko') {
-        const s = Math.max(1, Math.hypot(x, z) / 900)
+        const s = Math.max(1, Math.hypot(x, z) / 1400)
         const [bx, bz] = [x / s, z / s]
         for (const [r, c] of [[500, '#ffffff'], [900, own.glow], [1400, own.main]] as const) fx.ring(bx, Math.max(-200, y), bz, r, c, 52, false, this.camera)
         for (let i = 0; i < 5; i++) fx.pillar(bx + (i - 2) * 90, -900, bz, 110, i % 2 ? '#ffffff' : own.glow, 60)
@@ -784,17 +948,77 @@ export class World3D {
     }
   }
 
+  /** 紅蓮の全部の技。渦を巻く炎で、斬った跡が燃え残る */
+  private gurenFire(f: Fighter3, b: Blaze, first: boolean, live: boolean, turn: number, tilt: number, reach: number) {
+    const [x, y, z] = [f.x, -f.y + 54, f.z]
+    const [sx, sz] = [Math.sin(f.yaw), Math.cos(f.yaw)]
+    const low = f.ground ? -f.y : -9999
+    if (first && f.move !== 'steam' && f.move !== 'ult') {
+      const big = f.move === 'jab' || f.move === 'air' ? 1.05 : 1.3
+      b.slash(x, y, z, turn, tilt, reach * big, f.move === 'jab' ? 14 : 19)
+      this.fx.flash(x + sx * 80, y + 40, z + sz * 80, '#ff8436', 5 + f.power * 2)
+    }
+    if (first && low > -100 && ['side', 'down', 'rush', 'riposte'].includes(f.move)) b.scorch(x + sx * reach * 0.7, z + sz * reach * 0.7, reach * 0.75, false, 210, low)
+    if (f.move === 'rush' && live) {
+      // 突進：足もとに、燃える道を残す
+      for (let i = 0; i < 4; i++) b.puff('fire', x - sx * i * 12, low > -100 ? low + 14 : y - 30, z - sz * i * 12, (Math.random() - 0.5) * 2, 1.4 + Math.random() * 2, (Math.random() - 0.5) * 2, 26 + Math.random() * 18, 26 + Math.random() * 18, '#fff', -0.05, 0.002)
+    }
+    if (f.move === 'steam' && live && f.t % 2 === 0) {
+      // 湯気の構え：白い湯気が、体のまわりを渦巻く
+      for (let i = 0; i < 3; i++) {
+        const a = f.t * 0.35 + i * 2.1
+        b.puff('dust', x + Math.cos(a) * 52, y - 40 + i * 22, z + Math.sin(a) * 52, -Math.sin(a) * 4, 2.2, Math.cos(a) * 4, 26, 30, '#fff1e2', -0.03, 0.02)
+      }
+    }
+    if (f.move === 'rise' && live) for (let i = 0; i < 4; i++) {
+      // のぼり技：らせんの炎
+      const a = f.t * 0.7 + i * 1.57
+      b.puff('fire', x + Math.cos(a) * 58, y - 30, z + Math.sin(a) * 58, -Math.sin(a) * 5, 1, Math.cos(a) * 5, 30, 22, '#fff', -0.05, 0.004)
+    }
+    if (first && f.move === 'burst') {
+      // 火柱：三重の渦と、大きな焦げ跡
+      const floor = Math.max(0, low)
+      b.scorch(x, z, 330, true, 320, floor)
+      this.wave(x, floor + 30, z, 620, 0.06, 32)
+      for (let i = 0; i < 90; i++) {
+        const a = i * 0.42
+        const d = 40 + (i % 3) * 46
+        b.puff('fire', x + Math.cos(a) * d, floor + i * 1.5, z + Math.sin(a) * d, -Math.sin(a) * 9, 7 + Math.random() * 15, Math.cos(a) * 9, 46 + Math.random() * 40, 24 + Math.random() * 22, '#fff', -0.08, 0.012)
+      }
+      b.sparks(x, floor + 40, z, 80, 24, ['#ffb45a', '#ffe0a0'], 6)
+      this.punch = Math.max(this.punch, 0.5)
+      this.fx.flash(x, floor + 160, z, '#ff7a2a', 16)
+    }
+    if (f.move === 'ult' && live) {
+      this.fx.flash(x + sx * 260, 220, z + sz * 260, '#ff7a2a', 16)
+      if (f.t % 9 === 0 && low > -100) b.scorch(x + sx * (160 + f.t * 9), z + sz * (160 + f.t * 9), 220, true, 330, 0)
+      for (let i = 0; i < 4; i++) {
+        const a = Math.random() * 6.28
+        b.puff('fire', x + Math.cos(a) * 70, Math.max(6, low), z + Math.sin(a) * 70, -Math.sin(a) * 4, 5 + Math.random() * 7, Math.cos(a) * 4, 44, 30, '#fff', -0.06, 0.008)
+      }
+    }
+  }
+
   /** 技を振った瞬間の光。キャラごとに、形も色もまったく変える */
   private strike(f: Fighter3, i: number, skin: Skin, frame: number) {
     const m = move(f.kind, f.move)
     const { fx } = this
-    if (f.state === 'charge' && f.t % 3 === 0) {
+    if (f.kind === 'guren' && this.fine && this.blaze) {
+      const b = this.blaze
+      if (f.state === 'charge') {
+        const a = frame * 0.55
+        const d = Math.max(34, 120 - f.t * 1.6)
+        for (const s of [0, Math.PI]) b.puff('fire', f.x + Math.cos(a + s) * d, -f.y + 16 + ((f.t * 3) % 90), f.z + Math.sin(a + s) * d, -Math.cos(a + s) * 3, 1.5, -Math.sin(a + s) * 3, 16 + Math.min(20, f.t / 2), 18, '#fff', -0.04)
+      }
+      if ((f.blaze > 0 || f.gauge >= 100) && frame % 3 === 0) b.puff('fire', f.x + (Math.random() - 0.5) * 50, -f.y + 30 + Math.random() * 70, f.z + (Math.random() - 0.5) * 50, 0, 2.4, 0, f.blaze > 0 ? 24 : 14, 22, '#fff', -0.05)
+    } else if (f.state === 'charge' && f.t % 3 === 0) {
       const a = Math.random() * Math.PI * 2
       fx.spark(f.x + Math.sin(a) * 110, -f.y + 20 + Math.random() * 90, f.z + Math.cos(a) * 110, -Math.sin(a) * 7, 0, -Math.cos(a) * 7, 6 + f.t / 9, 15, skin.glow, 0)
       if (f.t % 15 === 0) fx.ring(f.x, 4 - f.y, f.z, 80 + f.t * 2, skin.glow, 18)
     }
-    if (f.blaze > 0 && frame % 2 === 0) fx.spark(f.x + (Math.random() - 0.5) * 60, -f.y + Math.random() * 80, f.z + (Math.random() - 0.5) * 60, 0, 5, 0, 11, 22, frame % 4 ? '#ff5a1f' : '#ffc23d', -0.05)
-    if (f.gauge >= 100 && frame % 4 === 0) fx.spark(f.x + (Math.random() - 0.5) * 80, -f.y, f.z + (Math.random() - 0.5) * 80, 0, 6, 0, 7, 24, skin.glow, 0)
+    const soft = this.fine && f.kind === 'guren'
+    if (f.blaze > 0 && frame % 2 === 0 && !soft) fx.spark(f.x + (Math.random() - 0.5) * 60, -f.y + Math.random() * 80, f.z + (Math.random() - 0.5) * 60, 0, 5, 0, 11, 22, frame % 4 ? '#ff5a1f' : '#ffc23d', -0.05)
+    if (f.gauge >= 100 && frame % 4 === 0 && !soft) fx.spark(f.x + (Math.random() - 0.5) * 80, -f.y, f.z + (Math.random() - 0.5) * 80, 0, 6, 0, 7, 24, skin.glow, 0)
     if (f.state !== 'attack') {
       this.seen[i] = ''
       return
@@ -810,7 +1034,9 @@ export class World3D {
     const tilt = f.move === 'up' || f.move === 'airUp' || f.move === 'rise' ? Math.PI / 2 : f.move === 'down' || f.move === 'burst' ? 0 : f.move === 'airDown' ? -1.2 : beat % 2 ? 0.6 : -0.55
     const reach = Math.max(110, (m.box[0] + m.box[2]) * (f.move === 'ult' ? 0.4 : 1.25)) * (1 + (f.power - 1) * 0.9)
 
-    if (f.kind === 'guren') {
+    if (f.kind === 'guren' && this.fine && this.blaze) {
+      this.gurenFire(f, this.blaze, first, live, turn, tilt, reach)
+    } else if (f.kind === 'guren') {
       // 炎：太い三日月を何枚も重ね、火の粉を残す
       if (first && f.move !== 'steam') {
         fx.slash(f.x, y, f.z, turn, tilt, reach * 1.2, '#ff3d12', 17)
@@ -862,7 +1088,7 @@ export class World3D {
         fx.ring(f.x, 5, f.z, far, '#a78bd0', 34)
       }
     }
-    if (f.move === 'ult' && live && f.t % 3 === 0) fx.geyser(f.x, -f.y, f.z, 7, 60, 20, [skin.glow, '#ffffff'], 9)
+    if (f.move === 'ult' && live && f.t % 3 === 0 && !(this.fine && f.kind === 'guren')) fx.geyser(f.x, -f.y, f.z, 7, 60, 20, [skin.glow, '#ffffff'], 9)
   }
 
   /** title なら、舞台のまわりをゆっくり回る */
@@ -875,6 +1101,7 @@ export class World3D {
     if (this.slow > 50 && this.finish?.bloom && this.sharp < 1.1) {
       // 次に、光のにじみを切る
       this.finish.bloom = false
+      if (this.blaze) this.blaze.amount = 0.5
       this.slow = 0
     } else if (this.slow > 50 && this.sharp > 0.8) {
       // コマ落ちが続いたら、解像度を1段ずつ下げて動きを優先する
@@ -891,6 +1118,11 @@ export class World3D {
     const sky = this.set.getObjectByName('sky') as T.Mesh<T.BufferGeometry, T.MeshBasicMaterial> | undefined
     sky?.material.color.setScalar(1 - this.dark * 0.8)
 
+    const mid = w.fighters.map((f) => (f.state === 'gone' ? { x: 0, z: 0 } : { x: Math.max(-ARENA, Math.min(ARENA, f.x)), z: Math.max(-ARENA, Math.min(ARENA, f.z)) }))
+    const [mx, mz] = [(mid[0].x + mid[1].x) / 2, (mid[0].z + mid[1].z) / 2]
+    this.sun.target.position.set(mx, 0, mz)
+    if (this.fine) this.sun.position.set(mx - 330, 640, mz + 1050)
+    else this.sun.position.set(mx - 420, 900, mz + 620)
     w.fighters.forEach((f, i) => {
       const skin = skinOf(kinds, i)
       const p = this.person(i, f.kind, skin)
@@ -934,6 +1166,14 @@ export class World3D {
       v.o.visible = !close
       v.o.position.set(s.x, -s.y - (v.o.userData.floor ?? 0), s.z)
       v.tick(s, frame)
+      if (this.fine && this.blaze && s.kind === 'fire') {
+        // 火の玉：炎と煙の尾を引く
+        if (still || close) continue
+        for (let k = 0; k < 3; k++) this.blaze.puff('fire', s.x + (Math.random() - 0.5) * s.w * 0.6, -s.y + (Math.random() - 0.5) * s.h * 0.6, s.z + (Math.random() - 0.5) * s.w * 0.6, (Math.random() - 0.5) * 1.5, 1, (Math.random() - 0.5) * 1.5, s.w * (0.3 + Math.random() * 0.25), 16 + Math.random() * 10, '#fff', -0.05, 0.004)
+        if (frame % 4 === 0) this.blaze.puff('smoke', s.x, -s.y + 10, s.z, 0, 1.4, 0, s.w * 0.4, 44, '#4a3a38', -0.01)
+        this.fx.flash(s.x, -s.y + 40, s.z, '#ff8436', 5)
+        continue
+      }
       if (still || close || frame % 2) continue
       const wild = s.kind === 'spear' || s.kind === 'gale' || s.kind === 'maw' ? 6 : s.kind === 'hammer' || s.kind === 'wall' || s.kind === 'clone' ? 0 : 1
       for (let k = 0; k < wild; k++) this.fx.spark(s.x + (Math.random() - 0.5) * s.w * 1.6, Math.max(2, -s.y + (Math.random() - 0.5) * s.h), s.z + (Math.random() - 0.5) * s.w * 1.6, (Math.random() - 0.5) * 5, 3 + Math.random() * 5 * wild, (Math.random() - 0.5) * 5, 5 + wild * 1.6, 24, s.kind === 'fire' ? (k % 2 ? '#ffc23d' : '#ff5a1f') : k % 2 ? '#ffffff' : skin.glow, 0.1)
@@ -954,12 +1194,19 @@ export class World3D {
       p.needsUpdate = true
     }
     if (!still) this.fx.tick()
+    if (this.fine && this.blaze && this.finish) {
+      if (!still) this.blaze.tick()
+      this.blaze.root.visible = !close
+      this.finish.tint(new T.Color(1.12, 0.62, 0.5), close ? 0 : this.dark * 0.75)
+      sky?.material.color.setRGB(1 - this.dark * 0.45, 1 - this.dark * 0.86, 1 - this.dark * 0.88)
+    }
+    this.punch = this.punch < 0.02 ? 0 : this.punch * 0.9
     this.fx.root.visible = !close
     this.shake = this.shake < 0.5 ? 0 : this.shake * (this.calm.matches ? 0.3 : 0.88)
 
     if (scene?.kind === 'title') {
       const a = frame / 420
-      this.eye.set(Math.sin(a) * 900, 420, Math.cos(a) * 900)
+      this.eye.set(Math.sin(a) * 1250, 640, Math.cos(a) * 1250)
       this.look.set(0, 60, 0)
       this.point(this.w > this.h ? 46 : 66, this.w > this.h ? 0.35 : 0)
     } else if (close) {
@@ -974,6 +1221,7 @@ export class World3D {
       this.eye.copy(keep[0])
       this.look.copy(keep[1])
     } else this.chase(w, still)
+    if (this.fine && !still) this.drama()
     if (this.fine && this.finish) this.finish.render(this.gl, this.scene, this.camera)
     else this.gl.render(this.scene, this.camera)
   }

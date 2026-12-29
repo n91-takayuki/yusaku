@@ -13,7 +13,7 @@ function incoming(w: World3, who: number) {
     if (s.owner === who || s.age < 0 || s.spent) return false
     const d = gap(me, s)
     if (s.ring !== undefined) return me.ground !== null && d - s.ring > 0 && d - s.ring < 90
-    return ['arrow', 'tessen', 'tornado'].includes(s.kind) && d < 260 && (me.x - s.x) * s.vx + (me.z - s.z) * s.vz > 0
+    return ['arrow', 'tessen', 'tornado'].includes(s.kind) && d < 360 && (me.x - s.x) * s.vx + (me.z - s.z) * s.vz > 0
   })
 }
 
@@ -23,13 +23,14 @@ function pick(kind: KindName, d: number, w: World3, who: number, r: number): Way
   const foe = w.fighters[1 - who]
   switch (kind) {
     case 'guren':
-      return me.blaze <= 0 && d > 240 ? 'back' : d > 150 && d < 420 ? 'front' : foe.state === 'attack' && d < 170 ? 'none' : null
+      return me.blaze <= 0 && d > 320 ? 'back' : d > 170 && d < 560 ? 'front' : foe.state === 'attack' && d < 170 ? 'none' : null
     case 'gougan':
-      return d < 200 && (foe.state === 'shield' || r < 0.45) ? 'front' : d < 420 && foe.ground ? 'back' : d > 420 && r < 0.4 ? 'none' : null
+      if (foe.kind === 'shigure' && d > 160 && d < 480 && r < 0.6) return 'front' // 弓には、つかみに飛び込む
+      return d < 200 && (foe.state === 'shield' || r < 0.45) ? 'front' : d < 540 && foe.ground ? 'back' : d > 540 && r < 0.3 ? 'none' : null
     case 'shigure':
-      return d < 230 ? 'front' : d < 360 && r < 0.35 ? 'back' : r < 0.7 ? 'none' : null
+      return d < 230 ? 'front' : d < 460 && r < 0.35 ? 'back' : r < 0.7 ? 'none' : null
     case 'hayate':
-      return d > 180 && d < 600 && r < 0.22 ? 'front' : d > 140 ? (r < 0.75 ? 'none' : 'back') : null
+      return d > 200 && d < 800 && r < 0.26 ? 'front' : d > 140 ? (r < 0.75 ? 'none' : 'back') : null
     case 'yugen':
       return d > 130 && d < 270 && r < 0.6 ? 'front' : d < 140 ? 'back' : 'none'
   }
@@ -67,7 +68,7 @@ export function createCpu3(who: 0 | 1, name: Level = 'normal', random: () => num
 
     const d = gap(me, foe)
     const dy = foe.y - me.y
-    const edge = Math.max(Math.abs(me.x), Math.abs(me.z)) > ARENA - 110
+    const edge = Math.max(Math.abs(me.x), Math.abs(me.z)) > ARENA - 130
     const home = () => {
       // 端にいるときは、中央の向きへ歩く
       const a = angle(me, { x: 0, z: 0 }) - cam
@@ -76,7 +77,7 @@ export function createCpu3(who: 0 | 1, name: Level = 'normal', random: () => num
     }
     if (random() < 0.15) side = -side
     if (foe.state === 'gone' || foe.safe > 30 || !onRoof(foe, 40)) {
-      if (edge || Math.hypot(me.x, me.z) > 140) home()
+      if (edge || Math.hypot(me.x, me.z) > 220) home()
       return { ...plan }
     }
     if (random() < level.miss) {
@@ -116,7 +117,7 @@ export function createCpu3(who: 0 | 1, name: Level = 'normal', random: () => num
         return { ...plan }
       }
     }
-    if (me.gauge >= 100 && d < (me.kind === 'guren' ? 600 : 1100) && foe.safe <= 0 && random() < level.ult) {
+    if (me.gauge >= 100 && d < (me.kind === 'guren' ? 620 : 900) && foe.safe <= 0 && random() < level.ult) {
       plan.ult = true
       return { ...plan }
     }
@@ -157,7 +158,7 @@ export function createCpu3(who: 0 | 1, name: Level = 'normal', random: () => num
       return { ...plan }
     }
     // 歩く：近づく、間合いを取る、回り込む
-    if (archer) plan.y = d < 330 ? 0.9 : d > 560 ? -1 : 0
+    if (archer) plan.y = d < 430 ? 0.9 : d > 760 ? -1 : 0
     else plan.y = -1
     plan.x = side * (archer || random() < 0.35 ? 0.7 : 0.15)
     if (edge && (archer || d > 260)) home()
